@@ -1,0 +1,6 @@
+{
+  "name": "MyLang Studio",
+  "description": "An interactive dark-mode code editor and interpreter for the MyLang custom programming language.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
