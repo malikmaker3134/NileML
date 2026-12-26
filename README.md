@@ -1,8 +1,6 @@
+<img width="720" height="840" alt="image_65d78c1d (1)" src="https://github.com/user-attachments/assets/79af17ea-24f2-431a-b05a-a34b93ccbb05" />
+
 Hallo everyone
-
-<img width="1024" height="1024" alt="image_65d78c1d (1)" src="https://github.com/user-attachments/assets/79af17ea-24f2-431a-b05a-a34b93ccbb05" />
-
-
  _______________________________________________________________________________________________________________________________
 An interactive dark-mode code editor and interpreter for the NileML custom programming language.
 
