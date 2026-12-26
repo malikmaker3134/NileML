@@ -1,11 +1,9 @@
-<div align="center">
+Hallo everyone
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+<img width="1024" height="1024" alt="image_65d78c1d (1)" src="https://github.com/user-attachments/assets/79af17ea-24f2-431a-b05a-a34b93ccbb05" />
 
-  <h1>Built with AI Studio</h2>
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+ _______________________________________________________________________________________________________________________________
+An interactive dark-mode code editor and interpreter for the NileML custom programming language.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+<img width="1278" height="541" alt="image" src="https://github.com/user-attachments/assets/49df555d-f002-4f9e-bd32-540a29250937" />
