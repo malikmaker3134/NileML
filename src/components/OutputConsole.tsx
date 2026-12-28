@@ -257,9 +257,9 @@ export function OutputConsole({
                           className={`py-2.5 pr-4 break-all ${
                             entry.type === 'string'
                               ? 'text-[#86efac]'
-                              : entry.type === 'number'
+                              : entry.type === 'number' || entry.type === 'enum'
                                 ? 'text-[#fcd34d] tabular-nums'
-                                : entry.type === 'array'
+                                : entry.type === 'array' || entry.type === 'object'
                                   ? 'text-[#cbd5e1]'
                                   : 'text-[#7dd3fc]'
                           }`}

@@ -1,0 +1,143 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "NileML",
+  "scopeName": "source.nileml",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#functions" },
+    { "include": "#keywords" },
+    { "include": "#booleans" },
+    { "include": "#builtins" },
+    { "include": "#numbers" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.nileml",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.nileml",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.nileml",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nileml",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.nileml",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nileml",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "storage.type.function.nileml" },
+            "2": { "name": "entity.name.function.nileml" }
+          }
+        },
+        {
+          "name": "entity.name.function.call.nileml",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.nileml",
+          "match": "\\b(if|then|else|end|repeat|times|while|do|for|switch|case|default|return|break|continue)\\b"
+        },
+        {
+          "name": "storage.modifier.nileml",
+          "match": "\\b(let|const|fn|struct|class|enum|int|double|string|bool)\\b"
+        },
+        {
+          "name": "variable.language.this.nileml",
+          "match": "\\bthis\\b"
+        },
+        {
+          "name": "support.function.output.nileml",
+          "match": "\\b(say|cout|endl)\\b"
+        }
+      ]
+    },
+    "booleans": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.nileml",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.nileml",
+          "match": "\\b(len|push|pop|sort|reverse|contains|toUpper|toLower|substr|sqrt|abs|floor|ceil|round|min|max|pow|toNumber|toText)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.nileml",
+          "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.stream.nileml",
+          "match": "<<"
+        },
+        {
+          "name": "keyword.operator.comparison.nileml",
+          "match": "==|!=|>=|<=|>|<"
+        },
+        {
+          "name": "keyword.operator.logical.nileml",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.ternary.nileml",
+          "match": "\\?|:"
+        },
+        {
+          "name": "keyword.operator.assignment.nileml",
+          "match": "\\+=|-=|\\*=|/=|%=|="
+        },
+        {
+          "name": "keyword.operator.arithmetic.nileml",
+          "match": "\\+\\+|--|\\+|-|\\*|/|%"
+        }
+      ]
+    }
+  }
+}

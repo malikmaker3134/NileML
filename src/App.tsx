@@ -3,6 +3,7 @@ import { TopBar } from './components/TopBar';
 import { CodeEditor } from './components/CodeEditor';
 import { OutputConsole, type ConsoleTab } from './components/OutputConsole';
 import { ReferenceDrawer } from './components/ReferenceDrawer';
+import { VsCodeModal } from './components/VsCodeModal';
 import {
   DEFAULT_SAMPLE_CODE,
   MYLANG_EXAMPLES,
@@ -21,6 +22,7 @@ export default function App() {
   const [activeLine, setActiveLine] = useState<number>(1);
   const [focusRequest, setFocusRequest] = useState<{ line: number; seq: number } | null>(null);
   const [referenceOpen, setReferenceOpen] = useState<boolean>(false);
+  const [vsCodeOpen, setVsCodeOpen] = useState<boolean>(false);
   const [splitPercent, setSplitPercent] = useState<number>(52);
   const [notice, setNotice] = useState<{ message: string; isError: boolean } | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
@@ -227,6 +229,7 @@ export default function App() {
         onOpenReference={() => setReferenceOpen(true)}
         onOpenNml={handleOpenNmlClick}
         onSaveNml={handleSaveNml}
+        onOpenVsCode={() => setVsCodeOpen(true)}
         onClear={handleClear}
         onRun={() => handleRun()}
       />
@@ -260,6 +263,13 @@ export default function App() {
           className="hover:text-[#e6edf3] whitespace-nowrap shrink-0 cursor-pointer"
         >
           Save .nml
+        </button>
+        <button
+          type="button"
+          onClick={() => setVsCodeOpen(true)}
+          className="hover:text-[#e6edf3] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          VS Code
         </button>
       </div>
 
@@ -322,6 +332,12 @@ export default function App() {
         open={referenceOpen}
         onClose={() => setReferenceOpen(false)}
         onInsertSnippet={handleInsertSnippet}
+      />
+
+      <VsCodeModal
+        open={vsCodeOpen}
+        onClose={() => setVsCodeOpen(false)}
+        onDownloaded={() => showNotice('Downloaded nileml-vscode-extension.zip')}
       />
 
       {notice && (

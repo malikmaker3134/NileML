@@ -14,9 +14,19 @@ const SYNTAX_RULES = [
     snippet: '// Single-line comment\n/* Block comment */',
   },
   {
-    title: 'Variables & Constants',
-    description: 'Declare with let or const. Update existing let variables with =, +=, -=, *=, /=, %=, ++, or --.',
-    snippet: 'const PI = 3.14159\nlet count = 1\ncount += 4\ncount++',
+    title: 'Variables, Types & Constants',
+    description: 'Declare with let, const, or C++ types (int, double, string, bool). Update with =, +=, -=, *=, /=, %=, ++, or --.',
+    snippet: 'const int MAX = 100\ndouble rate = 1.5\nstring name = "Alex"\nbool active = true',
+  },
+  {
+    title: 'Output (say & cout)',
+    description: 'Print with say or stream values with cout << ... << endl.',
+    snippet: 'let score = 42\nsay "Score: " + score\ncout << "Score: " << score << endl',
+  },
+  {
+    title: 'Structs, Classes & Enums',
+    description: 'Group fields and fn methods with struct or class using this. Define immutable constants with enum.',
+    snippet: 'enum Rank { NEW = 1, PRO = 2 }\nstruct Point {\n  int x = 0\n  int y = 0\n  fn dist2() { return this.x * this.x + this.y * this.y }\n}\nlet p = Point(3, 4)\ncout << p.dist2() << endl',
   },
   {
     title: 'Functions',
@@ -24,19 +34,19 @@ const SYNTAX_RULES = [
     snippet: 'fn add(a, b) {\n  return a + b\n}\nsay add(3, 7)',
   },
   {
-    title: 'For, While & Repeat Loops',
-    description: 'Supports C++-style for/while loops, classic repeat loops, plus break and continue.',
-    snippet: 'for (let i = 0; i < 4; i++) {\n  if (i == 2) { continue }\n  say "i = " + i\n}',
+    title: 'For, Range For, While & Do-While',
+    description: 'Supports C++-style for, range-based for (let x : arr), while, do..while, repeat, plus break and continue.',
+    snippet: 'let nums = [10, 20, 30]\nfor (let n : nums) {\n  say n\n}\nlet k = 1\ndo {\n  k--\n} while (k > 0)',
   },
   {
-    title: 'Conditionals & Logic',
-    description: 'Compare with ==, !=, >, <, >=, <= and combine with &&, ||, !. Supports else if and { } or end.',
-    snippet: 'if (score >= 90 && !done) {\n  say "A"\n} else if (score >= 75) {\n  say "B"\n} else {\n  say "Keep going"\n}',
+    title: 'If, Switch & Ternary',
+    description: 'Use if/else if/else, switch/case/default with break, and cond ? a : b. Operators: ==, !=, >, <, >=, <=, &&, ||, !.',
+    snippet: 'let tag = score >= 50 ? "Pass" : "Retry"\nswitch (tag) {\n  case "Pass":\n    say "Nice!"\n    break\n  default:\n    say "Keep going"\n}',
   },
   {
     title: 'Arrays & Built-ins',
-    description: 'Store lists with [...] and index from 0. Includes len, push, pop, sqrt, abs, floor, ceil, round, min, max, pow.',
-    snippet: 'let nums = [4, 9, 16]\npush(nums, 25)\nsay "Count: " + len(nums) + ", root: " + sqrt(nums[3])',
+    description: 'Lists use [...] with 0-based indexing. Built-ins: len, push, pop, sort, reverse, contains, toUpper, toLower, substr, sqrt, abs, floor, ceil, round, min, max, pow.',
+    snippet: 'let nums = [9, 4, 16]\nlet ordered = sort(nums)\nsay toUpper("ok") + " " + contains(ordered, 9)',
   },
 ];
 

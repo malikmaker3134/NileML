@@ -124,6 +124,71 @@ while (true) {
 say "Stopped at n = " + n`,
   },
   {
+    id: 'cpp-oop-switch',
+    title: 'Structs, Switch & Cout',
+    summary: 'struct/class methods, enum, switch, do..while, ternary, and cout',
+    code: `// More C++ features in NileML
+enum Grade {
+  FAIL = 0,
+  PASS = 1,
+  HONORS = 2
+}
+
+struct Player {
+  string name = "Player"
+  int score = 0
+
+  fn addPoints(int pts) {
+    this.score += pts
+  }
+
+  fn summary() {
+    let label = this.score >= 80 ? "Pro" : "Rookie"
+    return toUpper(this.name) + ": " + this.score + " (" + label + ")"
+  }
+}
+
+let hero = Player("Alex", 40)
+hero.addPoints(45)
+cout << hero.summary() << endl
+
+// Typed declarations & range-based for loop
+double total = 0
+int rounds = 0
+let bonuses = [10, 5, 15]
+for (int b : bonuses) {
+  total += b
+  rounds++
+}
+
+// Check list with built-ins
+let sorted = sort(bonuses)
+cout << "Sorted: " << sorted << " | Contains 15? " << contains(sorted, 15) << endl
+
+// switch / case / default
+let status = Grade.HONORS
+switch (status) {
+  case Grade.FAIL:
+    cout << "Status: Try again" << endl
+    break
+  case Grade.PASS:
+    cout << "Status: Passed" << endl
+    break
+  case Grade.HONORS:
+    cout << "Status: Honors!" << endl
+    break
+  default:
+    cout << "Status: Unknown" << endl
+}
+
+// do..while runs at least once
+int countdown = 1
+do {
+  cout << "Launch in " << countdown << endl
+  countdown--
+} while (countdown > 0)`,
+  },
+  {
     id: 'times-table',
     title: 'Times Table',
     summary: 'Classic repeat loop generating multiplication rows',

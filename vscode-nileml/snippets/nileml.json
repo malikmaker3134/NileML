@@ -1,0 +1,122 @@
+{
+  "Print (say)": {
+    "prefix": "say",
+    "body": ["say \"${1:Hello}\""],
+    "description": "Print text or an expression to the output console"
+  },
+  "Variable (let)": {
+    "prefix": "let",
+    "body": ["let ${1:name} = ${2:0}"],
+    "description": "Declare a mutable variable"
+  },
+  "Constant (const)": {
+    "prefix": "const",
+    "body": ["const ${1:NAME} = ${2:0}"],
+    "description": "Declare an immutable constant"
+  },
+  "Function (fn)": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:a, b}) {",
+      "  return ${3:a + b}",
+      "}"
+    ],
+    "description": "Define a NileML function"
+  },
+  "For Loop": {
+    "prefix": "for",
+    "body": [
+      "for (let ${1:i} = 0; ${1:i} < ${2:10}; ${1:i}++) {",
+      "  ${0}",
+      "}"
+    ],
+    "description": "C++-style for loop"
+  },
+  "While Loop": {
+    "prefix": "while",
+    "body": [
+      "while (${1:condition}) {",
+      "  ${0}",
+      "}"
+    ],
+    "description": "While loop"
+  },
+  "Repeat Loop": {
+    "prefix": "repeat",
+    "body": [
+      "repeat ${1:3} times",
+      "  ${0}",
+      "end"
+    ],
+    "description": "Repeat a block N times"
+  },
+  "If / Else": {
+    "prefix": "ifelse",
+    "body": [
+      "if (${1:condition}) {",
+      "  ${2}",
+      "} else {",
+      "  ${0}",
+      "}"
+    ],
+    "description": "If / else conditional block"
+  },
+  "Stream Output (cout)": {
+    "prefix": "cout",
+    "body": ["cout << ${1:\"Hello\"} << endl"],
+    "description": "C++-style stream output with cout and endl"
+  },
+  "Range-based For Loop": {
+    "prefix": "forrange",
+    "body": [
+      "for (let ${1:item} : ${2:items}) {",
+      "  ${0}",
+      "}"
+    ],
+    "description": "Iterate over every item in an array or string"
+  },
+  "Do-While Loop": {
+    "prefix": "dowhile",
+    "body": [
+      "do {",
+      "  ${0}",
+      "} while (${1:condition})"
+    ],
+    "description": "Do-while loop that runs at least once"
+  },
+  "Switch Statement": {
+    "prefix": "switch",
+    "body": [
+      "switch (${1:value}) {",
+      "  case ${2:1}:",
+      "    ${3}",
+      "    break",
+      "  default:",
+      "    ${0}",
+      "}"
+    ],
+    "description": "C++-style switch / case / default block"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "  int ${2:x} = 0",
+      "  fn ${3:describe}() {",
+      "    return ${0:this.x}",
+      "  }",
+      "}"
+    ],
+    "description": "Define a struct with fields and methods"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Status} {",
+      "  ${2:OK} = 0,",
+      "  ${3:ERR} = 1",
+      "}"
+    ],
+    "description": "Define an immutable enum"
+  }
+}

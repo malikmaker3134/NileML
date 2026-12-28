@@ -8,6 +8,7 @@ interface TopBarProps {
   onOpenReference: () => void;
   onOpenNml: () => void;
   onSaveNml: () => void;
+  onOpenVsCode: () => void;
   onClear: () => void;
   onRun: () => void;
 }
@@ -18,6 +19,7 @@ export function TopBar({
   onOpenReference,
   onOpenNml,
   onSaveNml,
+  onOpenVsCode,
   onClear,
   onRun,
 }: TopBarProps) {
@@ -61,6 +63,13 @@ export function TopBar({
           className="hover:text-[#e6edf3] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-sm px-1 py-0.5"
         >
           Save .nml
+        </button>
+        <button
+          type="button"
+          onClick={onOpenVsCode}
+          className="hover:text-[#e6edf3] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-sm px-1 py-0.5"
+        >
+          VS Code
         </button>
       </nav>
 

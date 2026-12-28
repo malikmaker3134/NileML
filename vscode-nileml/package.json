@@ -1,0 +1,78 @@
+{
+  "name": "nileml-language",
+  "displayName": "NileML",
+  "description": "Syntax highlighting, snippets, live diagnostics, and one-click runner for NileML (.nml) files.",
+  "version": "1.0.0",
+  "publisher": "nileml",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:nileml"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "nileml",
+        "aliases": [
+          "NileML",
+          "nileml"
+        ],
+        "extensions": [
+          ".nml"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nileml",
+        "scopeName": "source.nileml",
+        "path": "./syntaxes/nileml.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "nileml",
+        "path": "./snippets/nileml.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "nileml.runFile",
+        "title": "NileML: Run Current File",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "nileml.runFile",
+          "when": "resourceLangId == nileml",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "nileml.runFile",
+          "when": "resourceLangId == nileml",
+          "group": "navigation"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "nileml.runFile",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "editorTextFocus && editorLangId == nileml"
+      }
+    ]
+  }
+}

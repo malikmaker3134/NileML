@@ -31,6 +31,20 @@ const KEYWORDS = new Set([
   'continue',
   'true',
   'false',
+  'int',
+  'double',
+  'string',
+  'bool',
+  'cout',
+  'endl',
+  'do',
+  'switch',
+  'case',
+  'default',
+  'struct',
+  'class',
+  'enum',
+  'this',
 ]);
 
 /**
@@ -116,7 +130,8 @@ export function highlightLine(line: string): HighlightSegment[] {
       two === '-=' ||
       two === '*=' ||
       two === '/=' ||
-      two === '%='
+      two === '%=' ||
+      two === '<<'
     ) {
       segments.push({ kind: 'operator', text: two });
       i += 2;
@@ -124,7 +139,7 @@ export function highlightLine(line: string): HighlightSegment[] {
     }
 
     // Single-character operators
-    if ('+-*/%=<>!&|'.includes(ch)) {
+    if ('+-*/%=<>!&|?:'.includes(ch)) {
       segments.push({ kind: 'operator', text: ch });
       i += 1;
       continue;
@@ -143,7 +158,7 @@ export function highlightLine(line: string): HighlightSegment[] {
       line[j] !== '"' &&
       line[j] !== "'" &&
       line[j] !== '/' &&
-      !'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_+-*/%=<>!&|(){}[]'.includes(
+      !'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_+-*/%=<>!&|?:.(){}[]'.includes(
         line[j],
       )
     ) {

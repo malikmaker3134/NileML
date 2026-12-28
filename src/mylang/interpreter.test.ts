@@ -176,6 +176,161 @@ test('gives clear beginner-friendly syntax and runtime error messages', () => {
   assert.match(typoVar.error?.hint ?? '', /score/);
 });
 
+test('supports structs, classes, default fields, methods with this, and member mutation', () => {
+  const result = runMyLang(`
+    struct Point {
+      int x = 1
+      int y = 2
+      fn move(dx, dy) {
+        this.x += dx
+        this.y += dy
+      }
+      fn sum() {
+        return this.x + this.y
+      }
+    }
+
+    class Counter {
+      let value = 0
+      fn inc() {
+        this.value++
+      }
+    }
+
+    let p = Point(3)
+    p.move(2, 5)
+    p.x++
+    let c = Counter()
+    c.inc()
+    c.inc()
+    say p.x + "," + p.y + "," + p.sum()
+    say c.value
+  `);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.deepEqual(result.output, ['6,7,13', '2']);
+});
+
+test('supports immutable enums and dot member access', () => {
+  const result = runMyLang(`
+    enum Color {
+      RED,
+      GREEN = 5,
+      BLUE
+    }
+    say Color.RED + "," + Color.GREEN + "," + Color.BLUE
+  `);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.deepEqual(result.output, ['0,5,6']);
+
+  const mutateErr = runMyLang(`
+    enum Mode { ON = 1, OFF = 0 }
+    Mode.ON = 2
+  `);
+  assert.equal(mutateErr.ok, false);
+  assert.match(mutateErr.error?.message ?? '', /enum|cannot|modify|read-only|immutable/i);
+});
+
+test('supports switch/case/default with break and C++-style fallthrough', () => {
+  const result = runMyLang(`
+    fn label(n) {
+      switch (n) {
+        case 1:
+        case 2:
+          return "small"
+        case 3:
+          say "three"
+          break
+        default:
+          return "other"
+      }
+      return "broke"
+    }
+    say label(1)
+    say label(2)
+    say label(3)
+    say label(9)
+  `);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.deepEqual(result.output, ['small', 'small', 'three', 'broke', 'other']);
+});
+
+test('supports ternary ? :, do..while, range-based for, and prefix ++/--', () => {
+  const result = runMyLang(`
+    let a = 10
+    say (a > 5 ? "big" : "small")
+    say (a == 1 ? 100 : a == 10 ? 200 : 300)
+
+    let runs = 0
+    do {
+      ++runs
+    } while (false)
+    say runs
+
+    let sum = 0
+    for (let x : [2, 4, 6]) {
+      sum += x
+    }
+    say sum
+
+    let letters = ""
+    for (let ch : "hi") {
+      letters += ch + "-"
+    }
+    say letters
+  `);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.deepEqual(result.output, ['big', '200', '1', '12', 'h-i-']);
+});
+
+test('supports typed declarations (int, double, string, bool), const types, and runtime enforcement', () => {
+  const result = runMyLang(`
+    const int MAX = 10.9
+    double ratio = 2.5
+    string tag = "ok"
+    bool ready = true
+    say MAX + "," + ratio + "," + tag + "," + ready
+  `);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.deepEqual(result.output, ['10,2.5,ok,true']);
+
+  const badInt = runMyLang('int count = "nope"');
+  assert.equal(badInt.ok, false);
+  assert.match(badInt.error?.message ?? '', /int|number/i);
+
+  const badBool = runMyLang('bool flag = 1');
+  assert.equal(badBool.ok, false);
+  assert.match(badBool.error?.message ?? '', /bool/i);
+});
+
+test('supports cout << endl stream output and new stdlib built-ins', () => {
+  const result = runMyLang(`
+    cout << "a=" << 1 << " b=" << 2 << endl
+    cout << "part1 "
+    cout << "part2" << endl
+
+    let arr = [3, 1, 2]
+    say sort(arr)
+    say reverse([1, 2, 3])
+    say contains(arr, 2)
+    say contains("NileML", "ML")
+    say toUpper("nile")
+    say toLower("ML")
+    say substr("NileML", 4, 2)
+  `);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.deepEqual(result.output, [
+    'a=1 b=2',
+    'part1 part2',
+    '[1, 2, 3]',
+    '[3, 2, 1]',
+    'true',
+    'true',
+    'NILE',
+    'ml',
+    'ML',
+  ]);
+});
+
 test('default sample and all built-in examples execute cleanly without errors', () => {
   const mainRun = runMyLang(DEFAULT_SAMPLE_CODE);
   assert.equal(mainRun.ok, true, mainRun.error?.message);
