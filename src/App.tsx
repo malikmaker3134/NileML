@@ -3,6 +3,7 @@ import { TopBar } from './components/TopBar';
 import { CodeEditor } from './components/CodeEditor';
 import { OutputConsole, type ConsoleTab } from './components/OutputConsole';
 import { ReferenceDrawer } from './components/ReferenceDrawer';
+import { TutorialsDrawer } from './components/TutorialsDrawer';
 import { VsCodeModal } from './components/VsCodeModal';
 import {
   DEFAULT_SAMPLE_CODE,
@@ -22,12 +23,13 @@ export default function App() {
   const [activeLine, setActiveLine] = useState<number>(1);
   const [focusRequest, setFocusRequest] = useState<{ line: number; seq: number } | null>(null);
   const [referenceOpen, setReferenceOpen] = useState<boolean>(false);
+  const [tutorialsOpen, setTutorialsOpen] = useState<boolean>(false);
   const [vsCodeOpen, setVsCodeOpen] = useState<boolean>(false);
   const [splitPercent, setSplitPercent] = useState<number>(52);
   const [notice, setNotice] = useState<{ message: string; isError: boolean } | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
 
-  const mainRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isDraggingRef = useRef<boolean>(false);
   const noticeTimerRef = useRef<number | null>(null);
@@ -80,6 +82,16 @@ export default function App() {
     });
     setActiveExampleId(null);
     setReferenceOpen(false);
+  }, []);
+
+  const handleLoadTutorialCode = useCallback((nextCode: string, nextFileName: string) => {
+    setCode(nextCode);
+    setFileName(ensureNmlFileName(nextFileName));
+    setActiveExampleId(null);
+    setActiveLine(1);
+    setResult(runMyLang(nextCode));
+    setCleared(false);
+    setConsoleTab('output');
   }, []);
 
   const loadNmlFile = useCallback(async (file: File) => {
@@ -226,7 +238,14 @@ export default function App() {
       <TopBar
         activeExampleId={activeExampleId}
         onSelectExample={handleSelectExample}
-        onOpenReference={() => setReferenceOpen(true)}
+        onOpenTutorials={() => {
+          setReferenceOpen(false);
+          setTutorialsOpen(true);
+        }}
+        onOpenReference={() => {
+          setTutorialsOpen(false);
+          setReferenceOpen(true);
+        }}
         onOpenNml={handleOpenNmlClick}
         onSaveNml={handleSaveNml}
         onOpenVsCode={() => setVsCodeOpen(true)}
@@ -245,7 +264,20 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => setReferenceOpen(true)}
+          onClick={() => {
+            setReferenceOpen(false);
+            setTutorialsOpen(true);
+          }}
+          className="hover:text-[#e6edf3] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Tutorials
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTutorialsOpen(false);
+            setReferenceOpen(true);
+          }}
           className="hover:text-[#e6edf3] whitespace-nowrap shrink-0 cursor-pointer"
         >
           Reference
@@ -273,59 +305,68 @@ export default function App() {
         </button>
       </div>
 
-      {/* Main Split Workspace: Editor on Left, Output Console on Right */}
-      <main
-        ref={mainRef}
-        className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden"
-      >
+      {/* Main Split Workspace: Editor + Output Console + optional docked Tutorials panel */}
+      <main className="flex-1 min-h-0 flex flex-row overflow-hidden">
         <div
-          className="flex flex-col min-h-0 min-w-0 h-1/2 md:h-full md:shrink-0 border-b md:border-b-0 border-line"
-          style={{ flexBasis: `${splitPercent}%` }}
+          ref={mainRef}
+          className="flex-1 min-w-0 min-h-0 flex flex-col md:flex-row overflow-hidden"
         >
-          <CodeEditor
-            code={code}
-            fileName={fileName}
-            onRenameFile={handleRenameFile}
-            isDragOver={isDragOver}
-            onChange={handleCodeChange}
-            onRun={() => handleRun()}
-            errorLine={errorLine}
-            focusRequest={focusRequest}
-            activeLine={activeLine}
-            onActiveLineChange={setActiveLine}
-          />
+          <div
+            className="flex flex-col min-h-0 min-w-0 h-1/2 md:h-full md:shrink-0 border-b md:border-b-0 border-line"
+            style={{ flexBasis: `${splitPercent}%` }}
+          >
+            <CodeEditor
+              code={code}
+              fileName={fileName}
+              onRenameFile={handleRenameFile}
+              isDragOver={isDragOver}
+              onChange={handleCodeChange}
+              onRun={() => handleRun()}
+              errorLine={errorLine}
+              focusRequest={focusRequest}
+              activeLine={activeLine}
+              onActiveLineChange={setActiveLine}
+            />
+          </div>
+
+          {/* Desktop Resizable Divider */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize editor and console panes"
+            aria-valuemin={28}
+            aria-valuemax={72}
+            aria-valuenow={Math.round(splitPercent)}
+            tabIndex={0}
+            onPointerDown={startDragging}
+            onDoubleClick={() => setSplitPercent(50)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') setSplitPercent((p) => Math.max(28, p - 2));
+              if (e.key === 'ArrowRight') setSplitPercent((p) => Math.min(72, p + 2));
+            }}
+            className="hidden md:flex w-1.5 -ml-[3px] -mr-[3px] z-10 cursor-col-resize items-center justify-center group focus-visible:outline-none"
+          >
+            <div className="w-px h-full bg-line group-hover:bg-accent/70 group-focus-visible:bg-accent transition-colors" />
+          </div>
+
+          <div className="flex flex-col flex-1 min-h-0 min-w-0 h-1/2 md:h-full">
+            <OutputConsole
+              result={result}
+              cleared={cleared}
+              activeTab={consoleTab}
+              onTabChange={setConsoleTab}
+              onJumpToLine={handleJumpToLine}
+              onRun={() => handleRun()}
+            />
+          </div>
         </div>
 
-        {/* Desktop Resizable Divider */}
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize editor and console panes"
-          aria-valuemin={28}
-          aria-valuemax={72}
-          aria-valuenow={Math.round(splitPercent)}
-          tabIndex={0}
-          onPointerDown={startDragging}
-          onDoubleClick={() => setSplitPercent(50)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowLeft') setSplitPercent((p) => Math.max(28, p - 2));
-            if (e.key === 'ArrowRight') setSplitPercent((p) => Math.min(72, p + 2));
-          }}
-          className="hidden md:flex w-1.5 -ml-[3px] -mr-[3px] z-10 cursor-col-resize items-center justify-center group focus-visible:outline-none"
-        >
-          <div className="w-px h-full bg-line group-hover:bg-accent/70 group-focus-visible:bg-accent transition-colors" />
-        </div>
-
-        <div className="flex flex-col flex-1 min-h-0 min-w-0 h-1/2 md:h-full">
-          <OutputConsole
-            result={result}
-            cleared={cleared}
-            activeTab={consoleTab}
-            onTabChange={setConsoleTab}
-            onJumpToLine={handleJumpToLine}
-            onRun={() => handleRun()}
-          />
-        </div>
+        <TutorialsDrawer
+          open={tutorialsOpen}
+          onClose={() => setTutorialsOpen(false)}
+          currentCode={code}
+          onLoadCode={handleLoadTutorialCode}
+        />
       </main>
 
       <ReferenceDrawer

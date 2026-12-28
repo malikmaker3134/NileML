@@ -14,6 +14,7 @@ export interface HighlightSegment {
 }
 
 const KEYWORDS = new Set([
+  // Classic NileML
   'let',
   'const',
   'say',
@@ -26,16 +27,51 @@ const KEYWORDS = new Set([
   'else',
   'end',
   'fn',
+  'def',
+  'elif',
+  'in',
+  'pass',
+  'print',
   'return',
   'break',
   'continue',
   'true',
   'false',
+  'clear',
+  'assert',
+  'swap',
+  'stop',
+  'exit',
+  // C++ Core keywords & types
   'int',
   'double',
+  'float',
+  'char',
   'string',
   'bool',
+  'long',
+  'short',
+  'unsigned',
+  'signed',
+  'void',
+  'auto',
+  'size_t',
+  'static',
+  'constexpr',
+  'inline',
+  'extern',
+  'mutable',
+  'volatile',
+  'register',
+  'virtual',
+  'override',
+  'final',
+  'explicit',
+  'friend',
   'cout',
+  'cerr',
+  'clog',
+  'cin',
   'endl',
   'do',
   'switch',
@@ -45,6 +81,29 @@ const KEYWORDS = new Set([
   'class',
   'enum',
   'this',
+  'public',
+  'private',
+  'protected',
+  'namespace',
+  'using',
+  'typedef',
+  'try',
+  'catch',
+  'throw',
+  'new',
+  'delete',
+  'nullptr',
+  'NULL',
+  'sizeof',
+  'static_cast',
+  'dynamic_cast',
+  'const_cast',
+  'reinterpret_cast',
+  'template',
+  'typename',
+  'and',
+  'or',
+  'not',
 ]);
 
 /**
@@ -57,6 +116,13 @@ export function highlightLine(line: string): HighlightSegment[] {
 
   while (i < line.length) {
     const ch = line[i];
+
+    // Preprocessor directive (#include, #define, #pragma) or Python # comment
+    if (ch === '#' && line.slice(0, i).trim() === '') {
+      const isDirective = /^#\s*(include|define|undef|ifdef|ifndef|if|elif|else|endif|pragma)\b/.test(line.slice(i));
+      segments.push({ kind: isDirective ? 'keyword' : 'comment', text: line.slice(i) });
+      break;
+    }
 
     // Single-line comment
     if (ch === '/' && line[i + 1] === '/') {
@@ -73,7 +139,7 @@ export function highlightLine(line: string): HighlightSegment[] {
       continue;
     }
 
-    // String literal
+    // String or char literal
     if (ch === '"' || ch === "'") {
       const quote = ch;
       let j = i + 1;
@@ -93,10 +159,21 @@ export function highlightLine(line: string): HighlightSegment[] {
       continue;
     }
 
-    // Number literal
+    // Number literal (decimal, hex 0x, binary 0b, octal 0o, suffixes, scientific)
     if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(line[i + 1] || ''))) {
       let j = i;
-      while (j < line.length && /[0-9.]/.test(line[j])) j += 1;
+      if (ch === '0' && /[xXbBoO]/.test(line[i + 1] || '')) {
+        j += 2;
+        while (j < line.length && /[0-9a-fA-F'uUlL]/.test(line[j])) j += 1;
+      } else {
+        while (j < line.length && /[0-9.'eE'uUlLfF]/.test(line[j])) {
+          if ((line[j] === 'e' || line[j] === 'E') && (line[j + 1] === '+' || line[j + 1] === '-')) {
+            j += 2;
+            continue;
+          }
+          j += 1;
+        }
+      }
       segments.push({ kind: 'number', text: line.slice(i, j) });
       i = j;
       continue;
@@ -112,6 +189,14 @@ export function highlightLine(line: string): HighlightSegment[] {
         text: word,
       });
       i = j;
+      continue;
+    }
+
+    // Three-character operators
+    const three = line.slice(i, i + 3);
+    if (three === '<<=' || three === '>>=' || three === '...') {
+      segments.push({ kind: 'operator', text: three });
+      i += 3;
       continue;
     }
 
@@ -131,7 +216,13 @@ export function highlightLine(line: string): HighlightSegment[] {
       two === '*=' ||
       two === '/=' ||
       two === '%=' ||
-      two === '<<'
+      two === '&=' ||
+      two === '|=' ||
+      two === '^=' ||
+      two === '<<' ||
+      two === '>>' ||
+      two === '::' ||
+      two === '->'
     ) {
       segments.push({ kind: 'operator', text: two });
       i += 2;
@@ -139,13 +230,13 @@ export function highlightLine(line: string): HighlightSegment[] {
     }
 
     // Single-character operators
-    if ('+-*/%=<>!&|?:'.includes(ch)) {
+    if ('+-*/%=<>!&|^~?:'.includes(ch)) {
       segments.push({ kind: 'operator', text: ch });
       i += 1;
       continue;
     }
 
-    // Brackets, braces, parentheses, punctuation
+    // Brackets, braces, parentheses
     if ('(){}[]'.includes(ch)) {
       segments.push({ kind: 'paren', text: ch });
       i += 1;
@@ -158,7 +249,8 @@ export function highlightLine(line: string): HighlightSegment[] {
       line[j] !== '"' &&
       line[j] !== "'" &&
       line[j] !== '/' &&
-      !'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_+-*/%=<>!&|?:.(){}[]'.includes(
+      line[j] !== '#' &&
+      !'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_+-*/%=<>!&|^~?:.(){}[]'.includes(
         line[j],
       )
     ) {

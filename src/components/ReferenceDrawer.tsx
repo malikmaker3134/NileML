@@ -9,44 +9,73 @@ interface ReferenceDrawerProps {
 
 const SYNTAX_RULES = [
   {
-    title: 'Comments',
-    description: 'Use // for single-line notes or /* ... */ for block comments.',
-    snippet: '// Single-line comment\n/* Block comment */',
+    title: 'Zero-Boilerplate Output (say, print & cout)',
+    description:
+      'No #include, using namespace std;, or main() needed. Output with say(...) or print(...) (they work identically, with or without parentheses), cout << ... << endl, or printf().',
+    snippet:
+      'say("Hello, NileML!", 42)\nprint("Same as say!")\ncout << "Score: " << 100 << endl\nprintf("Hex=%x\\n", 255)',
   },
   {
     title: 'Variables, Types & Constants',
-    description: 'Declare with let, const, or C++ types (int, double, string, bool). Update with =, +=, -=, *=, /=, %=, ++, or --.',
-    snippet: 'const int MAX = 100\ndouble rate = 1.5\nstring name = "Alex"\nbool active = true',
+    description:
+      'Declare variables with C++ types (int, double, string, bool, auto) or let / const. Semicolons are optional! Supports 0xFF hex, 0b1010 binary, static_cast<int>(x), and sizeof().',
+    snippet:
+      'const MAX = 100\nint score = 42\ndouble rate = 1.5\nstring name = "Alex"\nbool active = true',
   },
   {
-    title: 'Output (say & cout)',
-    description: 'Print with say or stream values with cout << ... << endl.',
-    snippet: 'let score = 42\nsay "Score: " + score\ncout << "Score: " << score << endl',
+    title: 'Easy Loops (for..in, range & C++ for)',
+    description:
+      'Iterate with Python-style for i in range(1, 5): or for x in items:, or C++ for (int i = 0; i < 5; i++), while, do..while, break, and continue.',
+    snippet:
+      'for i in range(1, 4):\n  say("Step", i)\n\nfor (int j = 0; j < 3; j++) {\n  say("C++", j)\n}',
   },
   {
-    title: 'Structs, Classes & Enums',
-    description: 'Group fields and fn methods with struct or class using this. Define immutable constants with enum.',
-    snippet: 'enum Rank { NEW = 1, PRO = 2 }\nstruct Point {\n  int x = 0\n  int y = 0\n  fn dist2() { return this.x * this.x + this.y * this.y }\n}\nlet p = Point(3, 4)\ncout << p.dist2() << endl',
+    title: 'Conditions (if, elif, else & in)',
+    description:
+      'Write blocks with colons (: + indentation) or curly braces { ... }. Chain branches with elif or else if, check membership with "in" / "not in", or use switch and ternary ? :.',
+    snippet:
+      'int score = 85\nif score >= 90:\n  say("A")\nelif score >= 80:\n  say("B")\nelse:\n  say("C")',
   },
   {
-    title: 'Functions',
-    description: 'Define reusable functions with fn, parameters, return values, and recursion. Use { ... } or end.',
-    snippet: 'fn add(a, b) {\n  return a + b\n}\nsay add(3, 7)',
+    title: 'Functions (def & Typed C++) & Lambdas',
+    description:
+      'Define functions with def name(a, b): or C++ types like int add(int a, int b = 10) { ... }. Supports overloading, recursion, and lambdas [cap](args){ ... }.',
+    snippet:
+      'def add(a, b = 10):\n  return a + b\n\nauto mul = [](int x, int y) { return x * y; }\nsay(add(5), mul(3, 4))',
   },
   {
-    title: 'For, Range For, While & Do-While',
-    description: 'Supports C++-style for, range-based for (let x : arr), while, do..while, repeat, plus break and continue.',
-    snippet: 'let nums = [10, 20, 30]\nfor (let n : nums) {\n  say n\n}\nlet k = 1\ndo {\n  k--\n} while (k > 0)',
+    title: 'Vectors, Maps, Sets & Algorithms',
+    description:
+      'Use vector, map, set, pair, stack, queue with .append(), .push_back(), len(), .size(), sort(), reverse(), accumulate(), min_element(), max_element(), and "item in container".',
+    snippet:
+      'vector<int> v = {4, 1, 3, 2}\nv.append(5)\nsort(v)\nsay(v, "has 3:", 3 in v)',
   },
   {
-    title: 'If, Switch & Ternary',
-    description: 'Use if/else if/else, switch/case/default with break, and cond ? a : b. Operators: ==, !=, >, <, >=, <=, &&, ||, !.',
-    snippet: 'let tag = score >= 50 ? "Pass" : "Retry"\nswitch (tag) {\n  case "Pass":\n    say "Nice!"\n    break\n  default:\n    say "Keep going"\n}',
+    title: 'Classes, Inheritance & Enum Class',
+    description:
+      'Build OOP types with class / struct, constructors (: field(arg)), public:/private:, inheritance (: public Base), virtual/override, this->, and enum class.',
+    snippet:
+      'class Animal {\npublic:\n  string name;\n  Animal(string n) : name(n) {}\n  virtual string speak() const { return name + " speaks"; }\n}\nAnimal a("Milo")\nsay(a.speak())',
   },
   {
-    title: 'Arrays & Built-ins',
-    description: 'Lists use [...] with 0-based indexing. Built-ins: len, push, pop, sort, reverse, contains, toUpper, toLower, substr, sqrt, abs, floor, ceil, round, min, max, pow.',
-    snippet: 'let nums = [9, 4, 16]\nlet ordered = sort(nums)\nsay toUpper("ok") + " " + contains(ordered, 9)',
+    title: 'Exceptions, Assert & Swap',
+    description:
+      'Handle errors with try / catch / throw, verify conditions with assert, and exchange values with swap(a, b).',
+    snippet:
+      'try {\n  throw runtime_error("Oops")\n} catch (const string& e) {\n  say("Caught:", e)\n}\nint a = 1, b = 2\nswap(a, b)\nassert a == 2, "Swap failed"',
+  },
+  {
+    title: 'Math, Strings & Utilities',
+    description:
+      'Math: sqrt, abs, pow, gcd, lcm, round, floor, ceil, clamp, min, max, randInt. Text: str(), stoi, stod, trim, split, join, replace, substr, toUpper, toLower.',
+    snippet:
+      'say("gcd =", gcd(12, 18), "num =", stoi("42"))\nsay(join(split(trim(" a,b,c "), ","), " | "))',
+  },
+  {
+    title: 'Classic & Optional C++ Extras',
+    description:
+      'NileML also runs classic keywords (fn, repeat N times ... end) and optional C++ wrappers (int main(), namespaces, #define, typedef) whenever you paste them.',
+    snippet: 'namespace Math { int dbl(int n) { return n * 2; } }\nsay(Math::dbl(6))',
   },
 ];
 
@@ -77,7 +106,7 @@ export function ReferenceDrawer({ open, onClose, onInsertSnippet }: ReferenceDra
       >
         <div className="h-14 px-5 flex items-center justify-between border-b border-line shrink-0">
           <h2 className="font-display text-base font-semibold text-[#f1f5f9]">
-            Language Reference
+            NileML Reference
           </h2>
           <button
             type="button"
@@ -91,8 +120,11 @@ export function ReferenceDrawer({ open, onClose, onInsertSnippet }: ReferenceDra
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           <p className="text-xs text-[#9aa7b8] leading-relaxed">
-            Click <span className="text-[#e2e8f0] font-medium">Insert</span> on any rule below to
-            append the snippet to the bottom of your editor.
+            NileML combines C++ power with Python simplicity — no{' '}
+            <code className="font-mono text-[#e2e8f0]">#include</code> or{' '}
+            <code className="font-mono text-[#e2e8f0]">using namespace std</code> needed. Click{' '}
+            <span className="text-[#e2e8f0] font-medium">Insert</span> on any rule below to append
+            it to your editor.
           </p>
 
           <div className="divide-y divide-line">

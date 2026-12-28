@@ -5,202 +5,220 @@ export interface MyLangExample {
   code: string;
 }
 
-export const DEFAULT_SAMPLE_CODE = `// Welcome to NileML!
-// Classic NileML + C++-style features in one language.
+export const DEFAULT_SAMPLE_CODE = `// Welcome to NileML — C++ power with Python simplicity (.nml)
+
+def boost(base, extra):
+  return base + extra
 
 const HERO = "Alex"
-let score = 10
-let bonus = 5
+int score = 10
+int bonus = 5
 
-say "Hello " + HERO + "!"
-say "Starting score: " + score
+say("Hello", HERO + "!")
+say("Starting score:", score)
 
-// Math & compound assignment (+=, ++, %)
+// Compound assignment & modulo
 score += bonus * 2
-say "After bonus: " + score
-say "Remainder of score % 6: " + (score % 6)
+say("After bonus:", score)
+say("Remainder of score % 6:", score % 6)
 
-// Functions with parameters & return values
-fn boost(base, extra) {
-  return base + extra
-}
-
-// C++-style for loop with braces
-for (let i = 1; i <= 3; i++) {
+// Easy range loop (C++ for loops work too!)
+for i in range(1, 4):
   score = boost(score, 10)
-  say "Round " + i + " score: " + score
-}
+  say("Round", i, "score:", score)
 
-// Conditionals with >=, &&, else if
-if (score >= 50 && HERO != "Guest") {
-  say "Rank: Champion!"
-} else if (score >= 30) {
-  say "Rank: Challenger!"
-} else {
-  say "Rank: Beginner"
-}
+// Conditionals with elif / else
+if score >= 50 && HERO != "Guest":
+  cout << "Rank: Champion!" << endl
+elif score >= 30:
+  cout << "Rank: Challenger!" << endl
+else:
+  cout << "Rank: Beginner" << endl
 
-// Arrays & built-in functions
-let badges = ["Starter", "Loop Pro"]
-push(badges, "Scorer")
-say "Badges (" + len(badges) + "): " + badges[0] + ", " + badges[2]`;
+// Vectors / lists — use .append() or .push_back()
+vector<string> badges = {"Starter", "Loop Pro"}
+badges.append("Scorer")
+say("Badges (" + str(len(badges)) + "):", badges[0] + ",", badges[2])`;
 
 export const MYLANG_EXAMPLES: MyLangExample[] = [
   {
     id: 'feature-tour',
-    title: 'Feature Tour',
-    summary: 'Variables, const, fn, for loops, arrays, and conditionals',
+    title: 'Hello NileML Tour',
+    summary: 'Zero boilerplate: types, functions, range loops, elif, and vectors',
     code: DEFAULT_SAMPLE_CODE,
   },
   {
     id: 'functions-recursion',
     title: 'Functions & Recursion',
-    summary: 'C++-style functions, return values, and Fibonacci',
-    code: `/* Recursive functions in NileML */
-fn fib(n) {
-  if (n <= 1) {
+    summary: 'def or typed C++ functions, defaults, recursion, and math built-ins',
+    code: `// Zero boilerplate — write functions and run!
+
+def fib(n):
+  if n <= 1:
     return n
-  }
   return fib(n - 1) + fib(n - 2)
+
+double hypotenuse(double a, double b) {
+  return sqrt(pow(a, 2) + pow(b, 2));
 }
 
-say "First 8 Fibonacci numbers:"
-for (let i = 0; i < 8; i++) {
-  say "fib(" + i + ") = " + fib(i)
-}
+def greetScore(base, bonus = 10):
+  return base + bonus
 
-fn hypotenuse(a, b) {
-  return sqrt(pow(a, 2) + pow(b, 2))
-}
+say("First 8 Fibonacci numbers:")
+for i in range(8):
+  say("fib(" + str(i) + ") =", fib(i))
 
-say "Hypotenuse (3, 4) = " + hypotenuse(3, 4)`,
+say("Hypotenuse (3, 4) =", hypotenuse(3, 4))
+say("Score with default bonus =", greetScore(50))`,
   },
   {
-    id: 'arrays-for-loop',
-    title: 'For Loop & Arrays',
-    summary: 'Build, iterate, and summarize a list of numbers',
-    code: `// Working with arrays like C++ vectors
-let scores = [78, 92, 65, 88, 95]
-push(scores, 84)
+    id: 'vectors-and-algorithms',
+    title: 'Vectors & STL Algorithms',
+    summary: 'vector, .append(), sort with lambda, accumulate, and "in" checks',
+    code: `vector<int> scores = {78, 92, 65, 88, 95}
+scores.append(84)
 
-let sum = 0
-let highest = scores[0]
+int total = accumulate(scores, 0)
+int highest = max_element(scores)
+int lowest = min_element(scores)
 
-for (let i = 0; i < len(scores); i++) {
-  let val = scores[i]
-  sum += val
-  if (val > highest) {
-    highest = val
-  }
-}
+say("Count:", len(scores))
+say("Total:", total)
+say("Average:", round(total / len(scores)))
+say("Range:", lowest, "-", highest)
 
-say "Count: " + len(scores)
-say "Total: " + sum
-say "Average: " + round(sum / len(scores))
-say "Highest: " + highest`,
+if 95 in scores:
+  say("Found top score 95!")
+
+auto desc = [](int a, int b) { return a > b; };
+sort(scores, desc)
+say("Sorted desc:", scores)`,
   },
   {
     id: 'while-break-continue',
-    title: 'While & Control Flow',
-    summary: 'while loop with break, continue, modulo, and logic',
+    title: 'Control Flow & Bitwise',
+    summary: 'while, do..while, break, continue, and bitwise ops',
     code: `// Find the first 5 odd numbers divisible by 3
-let n = 0
-let found = 0
+int n = 0
+int found = 0
 
-while (true) {
+while true:
   n++
-  if (n % 2 == 0) {
+  if n % 2 == 0:
     continue
-  }
-  if (n % 3 == 0 && n > 0) {
-    say "Match: " + n
+  if n % 3 == 0 && n > 0:
+    say("Match:", n)
     found++
-  }
-  if (found >= 5) {
+  if found >= 5:
     break
-  }
-}
 
-say "Stopped at n = " + n`,
-  },
-  {
-    id: 'cpp-oop-switch',
-    title: 'Structs, Switch & Cout',
-    summary: 'struct/class methods, enum, switch, do..while, ternary, and cout',
-    code: `// More C++ features in NileML
-enum Grade {
-  FAIL = 0,
-  PASS = 1,
-  HONORS = 2
-}
+say("Stopped at n =", n)
 
-struct Player {
-  string name = "Player"
-  int score = 0
-
-  fn addPoints(int pts) {
-    this.score += pts
-  }
-
-  fn summary() {
-    let label = this.score >= 80 ? "Pro" : "Rookie"
-    return toUpper(this.name) + ": " + this.score + " (" + label + ")"
-  }
-}
-
-let hero = Player("Alex", 40)
-hero.addPoints(45)
-cout << hero.summary() << endl
-
-// Typed declarations & range-based for loop
-double total = 0
-int rounds = 0
-let bonuses = [10, 5, 15]
-for (int b : bonuses) {
-  total += b
-  rounds++
-}
-
-// Check list with built-ins
-let sorted = sort(bonuses)
-cout << "Sorted: " << sorted << " | Contains 15? " << contains(sorted, 15) << endl
-
-// switch / case / default
-let status = Grade.HONORS
-switch (status) {
-  case Grade.FAIL:
-    cout << "Status: Try again" << endl
-    break
-  case Grade.PASS:
-    cout << "Status: Passed" << endl
-    break
-  case Grade.HONORS:
-    cout << "Status: Honors!" << endl
-    break
-  default:
-    cout << "Status: Unknown" << endl
-}
+// Bitwise shifts, hex & binary literals
+int flags = 0b0101
+int mask = 0x0F
+say("1 << 4 =", 1 << 4, "| flags & mask =", flags & mask)
 
 // do..while runs at least once
 int countdown = 1
 do {
-  cout << "Launch in " << countdown << endl
+  say("Launch in", countdown)
   countdown--
 } while (countdown > 0)`,
   },
   {
-    id: 'times-table',
-    title: 'Times Table',
-    summary: 'Classic repeat loop generating multiplication rows',
-    code: `// Classic NileML repeat loop
-let base = 7
-let n = 1
+    id: 'cpp-core-suite',
+    title: 'Classes, Maps & Exceptions',
+    summary: 'Inheritance, virtual/override, map, set, printf, and try/catch',
+    code: `namespace MathTools {
+  int square(int n) {
+    return n * n;
+  }
+}
 
-say "Times table for " + base
-repeat 10 times
-  let product = base * n
-  say base + " x " + n + " = " + product
-  n++
-end`,
+enum class Role { User = 1, Admin = 2 };
+
+class Animal {
+public:
+  string name;
+  Animal(string n) : name(n) {}
+  virtual string speak() const {
+    return name + " makes a sound";
+  }
+};
+
+class Dog : public Animal {
+private:
+  int tricks = 0;
+public:
+  Dog(string n, int t = 1) : Animal(n), tricks(t) {}
+  string speak() const override {
+    return name + " barks! (" + str(tricks) + " tricks)";
+  }
+};
+
+Dog pet("Rex", 4)
+say(pet.speak())
+say("square(6) =", MathTools::square(6))
+
+// Map + Python-style key/value loop
+map<string, int> scores = {{"Alex", 90}, {"Sara", 95}}
+scores["Omar"] = 88
+for k, v in scores:
+  printf("  %-5s -> %d\\n", k, v)
+
+// Set, casts & sizeof
+set<int> uniq = {3, 1, 3, 2}
+uniq.add(4)
+say("Unique count:", len(uniq))
+say("static_cast<int>(9.8) =", static_cast<int>(9.8), "| sizeof(double) =", sizeof(double))
+
+// Exceptions
+try {
+  throw runtime_error("Demo error caught cleanly!");
+} catch (const string& err) {
+  say("Caught:", err)
+}
+
+Role r = Role::Admin
+say("Role:", r == Role::Admin ? "Admin" : "User")`,
+  },
+  {
+    id: 'stack-queue-pairs',
+    title: 'Stack, Queue & Structs',
+    summary: 'STL stack, queue, pair, struct, and switch/case',
+    code: `struct Point {
+  int x;
+  int y;
+  Point(int px = 0, int py = 0) : x(px), y(py) {}
+  int dist2() const { return x * x + y * y; }
+}
+
+Point p(3, 4)
+say("Point dist^2 =", p.dist2())
+
+stack<string> undo
+undo.push("Type")
+undo.push("Bold")
+say("Undo top:", undo.top())
+undo.pop()
+say("After pop:", undo.top())
+
+queue<string> jobs
+jobs.push("Build")
+jobs.push("Test")
+say("First job:", jobs.front())
+
+pair<string, int> badge = make_pair("Champion", 100)
+say("Pair:", badge.first, "=", badge.second)
+
+switch (badge.second) {
+  case 100:
+    say("Perfect score!")
+    break
+  default:
+    say("Keep going!")
+}`,
   },
 ];

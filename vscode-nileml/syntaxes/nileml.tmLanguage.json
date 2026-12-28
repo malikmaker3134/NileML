@@ -3,6 +3,7 @@
   "name": "NileML",
   "scopeName": "source.nileml",
   "patterns": [
+    { "include": "#preprocessor" },
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#functions" },
@@ -13,6 +14,14 @@
     { "include": "#operators" }
   ],
   "repository": {
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.nileml",
+          "match": "^\\s*#.*$"
+        }
+      ]
+    },
     "comments": {
       "patterns": [
         {
@@ -55,7 +64,7 @@
     "functions": {
       "patterns": [
         {
-          "match": "\\b(fn)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+          "match": "\\b(fn|def)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
           "captures": {
             "1": { "name": "storage.type.function.nileml" },
             "2": { "name": "entity.name.function.nileml" }
@@ -71,19 +80,19 @@
       "patterns": [
         {
           "name": "keyword.control.nileml",
-          "match": "\\b(if|then|else|end|repeat|times|while|do|for|switch|case|default|return|break|continue)\\b"
+          "match": "\\b(if|elif|then|else|end|repeat|times|while|do|for|in|switch|case|default|pass|return|break|continue|clear|assert|swap|stop|exit|try|catch|throw|using|namespace|typedef|template|typename|new|delete|sizeof|static_cast|dynamic_cast|const_cast|reinterpret_cast)\\b"
         },
         {
           "name": "storage.modifier.nileml",
-          "match": "\\b(let|const|fn|struct|class|enum|int|double|string|bool)\\b"
+          "match": "\\b(let|const|fn|def|struct|class|enum|int|double|float|char|string|bool|long|short|unsigned|signed|void|auto|size_t|static|constexpr|inline|extern|virtual|override|final|explicit|friend|public|private|protected|vector|map|unordered_map|set|unordered_set|pair|stack|queue|deque|list|array)\\b"
         },
         {
           "name": "variable.language.this.nileml",
-          "match": "\\bthis\\b"
+          "match": "\\b(this|std)\\b"
         },
         {
           "name": "support.function.output.nileml",
-          "match": "\\b(say|cout|endl)\\b"
+          "match": "\\b(say|print|cout|cerr|clog|cin|endl|printf|getline)\\b"
         }
       ]
     },
@@ -91,7 +100,7 @@
       "patterns": [
         {
           "name": "constant.language.boolean.nileml",
-          "match": "\\b(true|false)\\b"
+          "match": "\\b(true|false|nullptr|NULL|and|or|not)\\b"
         }
       ]
     },
@@ -99,23 +108,35 @@
       "patterns": [
         {
           "name": "support.function.builtin.nileml",
-          "match": "\\b(len|push|pop|sort|reverse|contains|toUpper|toLower|substr|sqrt|abs|floor|ceil|round|min|max|pow|toNumber|toText)\\b(?=\\s*\\()"
+          "match": "\\b(len|push|pop|sort|reverse|contains|find|count|accumulate|min_element|max_element|fill|unique|slice|insert|removeAt|clearList|range|sum|avg|toUpper|toLower|substr|trim|replace|split|join|indexOf|startsWith|endsWith|charAt|repeatStr|sqrt|cbrt|abs|fabs|floor|ceil|round|trunc|min|max|pow|hypot|gcd|lcm|clamp|sin|cos|tan|asin|acos|atan|atan2|log|log2|log10|exp|pi|random|rand|srand|randInt|say|print|str|typeOf|toNumber|toText|to_string|stoi|stod|stof|stol|atoi|atof|make_pair|setInput|isalpha|isdigit|isalnum|isspace|isupper|islower|toupper|tolower)\\b(?=\\s*\\()"
         }
       ]
     },
     "numbers": {
       "patterns": [
         {
+          "name": "constant.numeric.hex.nileml",
+          "match": "\\b0[xX][0-9a-fA-F']+[uUlL]*\\b"
+        },
+        {
+          "name": "constant.numeric.binary.nileml",
+          "match": "\\b0[bB][01']+[uUlL]*\\b"
+        },
+        {
           "name": "constant.numeric.nileml",
-          "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+          "match": "\\b[0-9][0-9']*(\\.[0-9']+)?([eE][+-]?[0-9]+)?[uUlLfF]*\\b"
         }
       ]
     },
     "operators": {
       "patterns": [
         {
+          "name": "keyword.operator.scope.nileml",
+          "match": "::|->"
+        },
+        {
           "name": "keyword.operator.stream.nileml",
-          "match": "<<"
+          "match": "<<=|>>=|<<|>>"
         },
         {
           "name": "keyword.operator.comparison.nileml",
@@ -124,6 +145,10 @@
         {
           "name": "keyword.operator.logical.nileml",
           "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.bitwise.nileml",
+          "match": "&=|\\|=|\\^=|&|\\||\\^|~"
         },
         {
           "name": "keyword.operator.ternary.nileml",

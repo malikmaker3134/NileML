@@ -26,12 +26,246 @@ __export(interpreter_exports, {
   MAX_TOTAL_ITERATIONS: () => MAX_TOTAL_ITERATIONS,
   MyLangError: () => MyLangError,
   formatValue: () => formatValue,
+  isNileFunction: () => isNileFunction,
+  isNileMap: () => isNileMap,
   isNileObject: () => isNileObject,
+  isNileSet: () => isNileSet,
   parse: () => parse,
   runMyLang: () => runMyLang,
   tokenize: () => tokenize
 });
 module.exports = __toCommonJS(interpreter_exports);
+
+// src/mylang/cppCore.ts
+var CPP_CONSTANTS = {
+  M_PI: Math.PI,
+  M_E: Math.E,
+  M_SQRT2: Math.SQRT2,
+  M_LN2: Math.LN2,
+  M_LN10: Math.LN10,
+  INT_MAX: 2147483647,
+  INT_MIN: -2147483648,
+  UINT_MAX: 4294967295,
+  LONG_MAX: 9007199254740991,
+  LONG_MIN: -9007199254740991,
+  RAND_MAX: 32767,
+  EXIT_SUCCESS: 0,
+  EXIT_FAILURE: 1,
+  npos: -1
+};
+var CPP_TYPE_MODIFIERS = /* @__PURE__ */ new Set([
+  "unsigned",
+  "signed",
+  "short",
+  "long",
+  "static",
+  "constexpr",
+  "inline",
+  "extern",
+  "mutable",
+  "volatile",
+  "register",
+  "virtual",
+  "explicit"
+]);
+var CPP_BASE_TYPES = /* @__PURE__ */ new Set([
+  "int",
+  "double",
+  "float",
+  "char",
+  "string",
+  "bool",
+  "long",
+  "short",
+  "unsigned",
+  "signed",
+  "void",
+  "auto",
+  "size_t",
+  "int8_t",
+  "int16_t",
+  "int32_t",
+  "int64_t",
+  "uint8_t",
+  "uint16_t",
+  "uint32_t",
+  "uint64_t"
+]);
+var CPP_CONTAINER_TYPES = /* @__PURE__ */ new Set([
+  "vector",
+  "map",
+  "unordered_map",
+  "set",
+  "unordered_set",
+  "pair",
+  "deque",
+  "list",
+  "stack",
+  "queue",
+  "array",
+  "string_view"
+]);
+var CPP_EXCEPTION_TYPES = /* @__PURE__ */ new Set([
+  "exception",
+  "runtime_error",
+  "logic_error",
+  "invalid_argument",
+  "out_of_range",
+  "overflow_error",
+  "underflow_error",
+  "domain_error",
+  "range_error",
+  "length_error"
+]);
+function normalizeCppNumber(raw) {
+  const cleaned = raw.replace(/'/g, "");
+  if (/^0[xX]/.test(cleaned)) return parseInt(cleaned.replace(/[uUlL]+$/, "").slice(2), 16);
+  if (/^0[bB]/.test(cleaned)) return parseInt(cleaned.replace(/[uUlL]+$/, "").slice(2), 2);
+  if (/^0[oO]/.test(cleaned)) return parseInt(cleaned.replace(/[uUlL]+$/, "").slice(2), 8);
+  return Number(cleaned.replace(/[uUlLfF]+$/, ""));
+}
+function cppGcd(a, b) {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x;
+}
+function cppLcm(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return Math.abs(Math.trunc(a) * Math.trunc(b)) / cppGcd(a, b);
+}
+function formatPrintf(fmt, args, stringify) {
+  let argIdx = 0;
+  return fmt.replace(
+    /%([+\- 0]*)(\d*)(?:\.(\d+))?(?:hh|h|ll|l|z|L)?([diuoxXfFeEgGcsbp%])/g,
+    (match, flags, widthStr, precStr, spec) => {
+      if (spec === "%") return "%";
+      const rawVal = argIdx < args.length ? args[argIdx++] : "";
+      const width = widthStr ? parseInt(widthStr, 10) : 0;
+      const prec = precStr !== void 0 ? parseInt(precStr, 10) : void 0;
+      const leftAlign = flags.includes("-");
+      const zeroPad = flags.includes("0") && !leftAlign;
+      const showPlus = flags.includes("+");
+      let out = "";
+      switch (spec) {
+        case "d":
+        case "i": {
+          const n = Math.trunc(Number(rawVal) || 0);
+          out = (n >= 0 && showPlus ? "+" : "") + String(n);
+          break;
+        }
+        case "u": {
+          const n = Math.max(0, Math.trunc(Number(rawVal) || 0));
+          out = String(n);
+          break;
+        }
+        case "x":
+          out = Math.trunc(Number(rawVal) || 0).toString(16);
+          break;
+        case "X":
+          out = Math.trunc(Number(rawVal) || 0).toString(16).toUpperCase();
+          break;
+        case "o":
+          out = Math.trunc(Number(rawVal) || 0).toString(8);
+          break;
+        case "b":
+          out = Math.trunc(Number(rawVal) || 0).toString(2);
+          break;
+        case "f":
+        case "F": {
+          const n = Number(rawVal) || 0;
+          const fixed = n.toFixed(prec ?? 6);
+          out = n >= 0 && showPlus ? `+${fixed}` : fixed;
+          break;
+        }
+        case "e":
+        case "E": {
+          const n = Number(rawVal) || 0;
+          const exp = n.toExponential(prec ?? 6);
+          out = spec === "E" ? exp.toUpperCase() : exp;
+          break;
+        }
+        case "g":
+        case "G": {
+          const n = Number(rawVal) || 0;
+          const g = prec !== void 0 ? n.toPrecision(Math.max(1, prec)) : String(parseFloat(n.toPrecision(6)));
+          out = spec === "G" ? g.toUpperCase() : g;
+          break;
+        }
+        case "c": {
+          if (typeof rawVal === "number") out = String.fromCharCode(rawVal);
+          else out = stringify(rawVal).charAt(0);
+          break;
+        }
+        case "s": {
+          out = stringify(rawVal);
+          if (prec !== void 0) out = out.slice(0, prec);
+          break;
+        }
+        case "p": {
+          out = rawVal === null ? "0x0" : `0x${Math.abs(Math.trunc(Number(rawVal) || 0)).toString(16)}`;
+          break;
+        }
+        default:
+          return match;
+      }
+      if (width > out.length) {
+        const padChar = zeroPad && !"sc%".includes(spec) ? "0" : " ";
+        const padding = padChar.repeat(width - out.length);
+        if (zeroPad && (out.startsWith("-") || out.startsWith("+"))) {
+          out = out[0] + padding + out.slice(1);
+        } else {
+          out = leftAlign ? out + padding : padding + out;
+        }
+      }
+      return out;
+    }
+  );
+}
+function cppTypeByteSize(typeName) {
+  switch (typeName) {
+    case "bool":
+    case "char":
+    case "int8_t":
+    case "uint8_t":
+      return 1;
+    case "short":
+    case "int16_t":
+    case "uint16_t":
+      return 2;
+    case "int":
+    case "float":
+    case "int32_t":
+    case "uint32_t":
+    case "unsigned":
+    case "signed":
+      return 4;
+    case "double":
+    case "long":
+    case "int64_t":
+    case "uint64_t":
+    case "size_t":
+      return 8;
+    case "string":
+      return 32;
+    default:
+      return 8;
+  }
+}
+function createSeededRng(seed) {
+  let state = Math.trunc(seed) >>> 0;
+  if (state === 0) state = 1;
+  return () => {
+    state = Math.imul(state, 1103515245) + 12345 & 2147483647;
+    return state % 32768;
+  };
+}
+
+// src/mylang/interpreter.ts
 var MAX_LOOP_ITERATIONS = 1e4;
 var MAX_TOTAL_ITERATIONS = 1e5;
 var MAX_OUTPUT_LINES = 1e4;
@@ -59,15 +293,11 @@ var MyLangError = class extends Error {
   }
 };
 var KEYWORDS = /* @__PURE__ */ new Set([
+  // NileML
   "let",
   "const",
-  "int",
-  "double",
-  "string",
-  "bool",
   "say",
-  "cout",
-  "endl",
+  "print",
   "repeat",
   "times",
   "while",
@@ -77,6 +307,52 @@ var KEYWORDS = /* @__PURE__ */ new Set([
   "then",
   "else",
   "end",
+  "fn",
+  "def",
+  "elif",
+  "in",
+  "pass",
+  "return",
+  "break",
+  "continue",
+  "clear",
+  "assert",
+  "swap",
+  "stop",
+  "exit",
+  "true",
+  "false",
+  // C++ core keywords & types
+  "int",
+  "double",
+  "float",
+  "char",
+  "string",
+  "bool",
+  "long",
+  "short",
+  "unsigned",
+  "signed",
+  "void",
+  "auto",
+  "size_t",
+  "static",
+  "constexpr",
+  "inline",
+  "extern",
+  "mutable",
+  "volatile",
+  "register",
+  "virtual",
+  "override",
+  "final",
+  "explicit",
+  "friend",
+  "cout",
+  "cerr",
+  "clog",
+  "cin",
+  "endl",
   "switch",
   "case",
   "default",
@@ -84,14 +360,121 @@ var KEYWORDS = /* @__PURE__ */ new Set([
   "class",
   "enum",
   "this",
-  "fn",
-  "return",
-  "break",
-  "continue",
-  "true",
-  "false"
+  "public",
+  "private",
+  "protected",
+  "namespace",
+  "using",
+  "typedef",
+  "try",
+  "catch",
+  "throw",
+  "new",
+  "delete",
+  "nullptr",
+  "NULL",
+  "sizeof",
+  "static_cast",
+  "dynamic_cast",
+  "const_cast",
+  "reinterpret_cast",
+  "template",
+  "typename",
+  "and",
+  "or",
+  "not"
 ]);
-var TYPE_ANNOTATIONS = /* @__PURE__ */ new Set(["int", "double", "string", "bool"]);
+var STRICT_TYPE_ANNOTATIONS = /* @__PURE__ */ new Set(["int", "double", "float", "string", "bool", "char"]);
+var BUILTIN_CALL_NAMES = [
+  "len",
+  "push",
+  "pop",
+  "sort",
+  "reverse",
+  "contains",
+  "slice",
+  "insert",
+  "removeAt",
+  "clearList",
+  "range",
+  "sum",
+  "avg",
+  "toUpper",
+  "toLower",
+  "substr",
+  "trim",
+  "replace",
+  "split",
+  "join",
+  "indexOf",
+  "startsWith",
+  "endsWith",
+  "charAt",
+  "repeatStr",
+  "sqrt",
+  "cbrt",
+  "abs",
+  "fabs",
+  "floor",
+  "ceil",
+  "round",
+  "trunc",
+  "min",
+  "max",
+  "pow",
+  "clamp",
+  "sin",
+  "cos",
+  "tan",
+  "asin",
+  "acos",
+  "atan",
+  "atan2",
+  "log",
+  "log2",
+  "log10",
+  "exp",
+  "hypot",
+  "gcd",
+  "lcm",
+  "pi",
+  "random",
+  "rand",
+  "srand",
+  "randInt",
+  "say",
+  "print",
+  "str",
+  "typeOf",
+  "toNumber",
+  "toText",
+  "to_string",
+  "stoi",
+  "stod",
+  "stof",
+  "stol",
+  "atoi",
+  "atof",
+  "printf",
+  "getline",
+  "setInput",
+  "make_pair",
+  "find",
+  "count",
+  "accumulate",
+  "min_element",
+  "max_element",
+  "fill",
+  "unique",
+  "isalpha",
+  "isdigit",
+  "isalnum",
+  "isspace",
+  "isupper",
+  "islower",
+  "toupper",
+  "tolower"
+];
 function getSourceLine(lines, lineNumber) {
   if (lineNumber < 1 || lineNumber > lines.length) return "";
   return lines[lineNumber - 1];
@@ -135,9 +518,23 @@ function findClosestName(target, candidates) {
   return best;
 }
 function isNileObject(val) {
-  return typeof val === "object" && val !== null && !Array.isArray(val) && val.__nileType === "object";
+  return typeof val === "object" && val !== null && !Array.isArray(val) && "__nileType" in val && val.__nileType === "object";
+}
+function isNileMap(val) {
+  return typeof val === "object" && val !== null && !Array.isArray(val) && "__nileType" in val && val.__nileType === "map";
+}
+function isNileSet(val) {
+  return typeof val === "object" && val !== null && !Array.isArray(val) && "__nileType" in val && val.__nileType === "set";
+}
+function isNileFunction(val) {
+  return typeof val === "object" && val !== null && !Array.isArray(val) && "__nileType" in val && val.__nileType === "function";
+}
+function makeKey(val) {
+  if (val === null) return "null";
+  return `${typeof val}:${formatValue(val)}`;
 }
 function formatValue(value) {
+  if (value === null) return "nullptr";
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return String(value);
     if (Number.isInteger(value)) return String(value);
@@ -146,7 +543,27 @@ function formatValue(value) {
   if (Array.isArray(value)) {
     return `[${value.map((item) => formatValue(item)).join(", ")}]`;
   }
+  if (isNileMap(value)) {
+    const pairs = [];
+    for (const entry of value.entries.values()) {
+      pairs.push(`${formatValue(entry.key)}: ${formatValue(entry.value)}`);
+    }
+    return `{ ${pairs.join(", ")} }`;
+  }
+  if (isNileSet(value)) {
+    const items = [];
+    for (const item of value.entries.values()) {
+      items.push(formatValue(item));
+    }
+    return `{ ${items.join(", ")} }`;
+  }
+  if (isNileFunction(value)) {
+    return `[lambda ${value.name}]`;
+  }
   if (isNileObject(value)) {
+    if (value.isPair) {
+      return `(${formatValue(value.fields.get("first") ?? null)}, ${formatValue(value.fields.get("second") ?? null)})`;
+    }
     const pairs = [];
     for (const [k, v] of value.fields.entries()) {
       pairs.push(`${k}: ${formatValue(v)}`);
@@ -155,13 +572,289 @@ function formatValue(value) {
   }
   return String(value);
 }
+function tokenizeLineContent(rawLine, lineNum, indent, startIdx, lines, inBlockCommentRef, macros, depth = 0) {
+  const out = [];
+  let i = startIdx;
+  let lineHasTokens = false;
+  while (i < rawLine.length) {
+    if (inBlockCommentRef.active) {
+      const endIdx = rawLine.indexOf("*/", i);
+      if (endIdx === -1) {
+        i = rawLine.length;
+        break;
+      }
+      inBlockCommentRef.active = false;
+      i = endIdx + 2;
+      continue;
+    }
+    const ch = rawLine[i];
+    if (ch === " " || ch === "	") {
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && rawLine[i + 1] === "/") break;
+    if (ch === "/" && rawLine[i + 1] === "*") {
+      inBlockCommentRef.active = true;
+      inBlockCommentRef.line = lineNum;
+      inBlockCommentRef.col = i + 1;
+      i += 2;
+      continue;
+    }
+    const col = i + 1;
+    lineHasTokens = true;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      let value = "";
+      i += 1;
+      let closed = false;
+      while (i < rawLine.length) {
+        const c = rawLine[i];
+        if (c === "\\" && i + 1 < rawLine.length) {
+          const next = rawLine[i + 1];
+          if (next === "n") value += "\n";
+          else if (next === "t") value += "	";
+          else if (next === "r") value += "\r";
+          else if (next === "0") value += "\0";
+          else if (next === "\\") value += "\\";
+          else if (next === '"') value += '"';
+          else if (next === "'") value += "'";
+          else value += next;
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          closed = true;
+          i += 1;
+          break;
+        }
+        value += c;
+        i += 1;
+      }
+      if (!closed) {
+        throw makeError(
+          lines,
+          "Syntax",
+          lineNum,
+          col,
+          "This text string is missing its closing quote.",
+          `Add a matching ${quote} at the end of the text on line ${lineNum}.`
+        );
+      }
+      out.push({ type: "STRING", value, line: lineNum, column: col, indent });
+      continue;
+    }
+    if (/[0-9]/.test(ch) || ch === "." && /[0-9]/.test(rawLine[i + 1] || "")) {
+      let numStr = "";
+      if (ch === "0" && /[xXbBoO]/.test(rawLine[i + 1] || "")) {
+        numStr += rawLine.slice(i, i + 2);
+        i += 2;
+        while (i < rawLine.length && /[0-9a-fA-F']/.test(rawLine[i])) {
+          if (rawLine[i] === "'" && !/[0-9a-fA-F]/.test(rawLine[i + 1] || "")) break;
+          numStr += rawLine[i];
+          i += 1;
+        }
+        while (i < rawLine.length && /[uUlL]/.test(rawLine[i])) {
+          numStr += rawLine[i];
+          i += 1;
+        }
+        out.push({ type: "NUMBER", value: String(normalizeCppNumber(numStr)), line: lineNum, column: col, indent });
+        continue;
+      }
+      let hasDot = false;
+      let hasExp = false;
+      while (i < rawLine.length) {
+        const c = rawLine[i];
+        if (/[0-9]/.test(c)) {
+          numStr += c;
+          i += 1;
+        } else if (c === "'" && /[0-9]/.test(rawLine[i + 1] || "")) {
+          numStr += c;
+          i += 1;
+        } else if (c === "." && !hasDot && !hasExp) {
+          hasDot = true;
+          numStr += c;
+          i += 1;
+        } else if ((c === "e" || c === "E") && !hasExp) {
+          hasExp = true;
+          numStr += c;
+          i += 1;
+          if (rawLine[i] === "+" || rawLine[i] === "-") {
+            numStr += rawLine[i];
+            i += 1;
+          }
+        } else {
+          break;
+        }
+      }
+      if (numStr.endsWith(".") && rawLine[i] === ".") {
+      } else if (numStr.endsWith(".")) {
+        throw makeError(
+          lines,
+          "Syntax",
+          lineNum,
+          col,
+          `Incomplete decimal number "${numStr}".`,
+          `Add digits after the decimal point, like ${numStr}0, or remove the dot.`
+        );
+      }
+      if (rawLine[i] === "." && /[0-9]/.test(rawLine[i + 1] || "") && hasDot) {
+        throw makeError(
+          lines,
+          "Syntax",
+          lineNum,
+          i + 1,
+          "This number has more than one decimal point.",
+          'Remove the extra "." so the number looks like 3.14.'
+        );
+      }
+      while (i < rawLine.length && /[uUlLfF]/.test(rawLine[i])) {
+        numStr += rawLine[i];
+        i += 1;
+      }
+      out.push({ type: "NUMBER", value: String(normalizeCppNumber(numStr)), line: lineNum, column: col, indent });
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      let ident = "";
+      while (i < rawLine.length && /[a-zA-Z0-9_]/.test(rawLine[i])) {
+        ident += rawLine[i];
+        i += 1;
+      }
+      if (depth < 4 && macros.has(ident)) {
+        const replacement = macros.get(ident);
+        for (const rt of replacement) {
+          out.push({ ...rt, line: lineNum, column: col, indent });
+        }
+        continue;
+      }
+      if (ident === "and") {
+        out.push({ type: "LOGICAL", value: "&&", line: lineNum, column: col, indent });
+        continue;
+      }
+      if (ident === "or") {
+        out.push({ type: "LOGICAL", value: "||", line: lineNum, column: col, indent });
+        continue;
+      }
+      if (ident === "not") {
+        out.push({ type: "LOGICAL", value: "!", line: lineNum, column: col, indent });
+        continue;
+      }
+      const type = KEYWORDS.has(ident) ? "KEYWORD" : "IDENTIFIER";
+      out.push({ type, value: ident, line: lineNum, column: col, indent });
+      continue;
+    }
+    const threeChar = rawLine.slice(i, i + 3);
+    if (threeChar === "<<=" || threeChar === ">>=") {
+      out.push({ type: "COMPOUND_ASSIGN", value: threeChar, line: lineNum, column: col, indent });
+      i += 3;
+      continue;
+    }
+    if (threeChar === "...") {
+      out.push({ type: "ELLIPSIS", value: threeChar, line: lineNum, column: col, indent });
+      i += 3;
+      continue;
+    }
+    const twoChar = rawLine.slice(i, i + 2);
+    if (twoChar === "::") {
+      out.push({ type: "DOUBLE_COLON", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === "->") {
+      out.push({ type: "ARROW", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === "<<") {
+      out.push({ type: "STREAM_OUT", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === ">>") {
+      out.push({ type: "STREAM_IN", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === "==" || twoChar === "!=" || twoChar === ">=" || twoChar === "<=") {
+      out.push({ type: "COMPARE", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === "&&" || twoChar === "||") {
+      out.push({ type: "LOGICAL", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === "++" || twoChar === "--") {
+      out.push({ type: "INC_DEC", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (twoChar === "+=" || twoChar === "-=" || twoChar === "*=" || twoChar === "/=" || twoChar === "%=" || twoChar === "&=" || twoChar === "|=" || twoChar === "^=") {
+      out.push({ type: "COMPOUND_ASSIGN", value: twoChar, line: lineNum, column: col, indent });
+      i += 2;
+      continue;
+    }
+    if (ch === "=") {
+      out.push({ type: "ASSIGN", value: ch, line: lineNum, column: col, indent });
+      i += 1;
+      continue;
+    }
+    if (ch === ">" || ch === "<") {
+      out.push({ type: "COMPARE", value: ch, line: lineNum, column: col, indent });
+      i += 1;
+      continue;
+    }
+    if (ch === "!") {
+      out.push({ type: "LOGICAL", value: ch, line: lineNum, column: col, indent });
+      i += 1;
+      continue;
+    }
+    if (ch === "&" || ch === "|" || ch === "^" || ch === "~") {
+      out.push({ type: "BITWISE", value: ch, line: lineNum, column: col, indent });
+      i += 1;
+      continue;
+    }
+    if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%") {
+      out.push({ type: "OPERATOR", value: ch, line: lineNum, column: col, indent });
+      i += 1;
+      continue;
+    }
+    const singleMap = {
+      "?": "QUESTION",
+      ":": "COLON",
+      ".": "DOT",
+      "(": "LPAREN",
+      ")": "RPAREN",
+      "{": "LBRACE",
+      "}": "RBRACE",
+      "[": "LBRACKET",
+      "]": "RBRACKET",
+      ",": "COMMA",
+      ";": "SEMICOLON"
+    };
+    if (singleMap[ch]) {
+      out.push({ type: singleMap[ch], value: ch, line: lineNum, column: col, indent });
+      i += 1;
+      continue;
+    }
+    throw makeError(
+      lines,
+      "Syntax",
+      lineNum,
+      col,
+      `Unexpected character "${ch}".`,
+      'Check for typos or put text inside double quotes like "hello".'
+    );
+  }
+  return { tokens: out, hasTokens: lineHasTokens };
+}
 function tokenize(source) {
   const normalized = source.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
   const tokens = [];
-  let inBlockComment = false;
-  let blockCommentStartLine = 1;
-  let blockCommentStartCol = 1;
+  const inBlockCommentRef = { active: false, line: 1, col: 1 };
+  const macros = /* @__PURE__ */ new Map();
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const lineNum = lineIdx + 1;
     const rawLine = lines[lineIdx];
@@ -179,198 +872,45 @@ function tokenize(source) {
       }
     }
     if (i >= rawLine.length) continue;
-    let lineHasTokens = false;
-    while (i < rawLine.length) {
-      if (inBlockComment) {
-        const endIdx = rawLine.indexOf("*/", i);
-        if (endIdx === -1) {
-          i = rawLine.length;
-          break;
-        }
-        inBlockComment = false;
-        i = endIdx + 2;
-        continue;
+    if (!inBlockCommentRef.active && rawLine[i] === "#") {
+      const rest = rawLine.slice(i + 1).trim();
+      const defineMatch = rest.match(/^define\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+(.+)$/);
+      if (defineMatch) {
+        const [, macroName, macroExpr] = defineMatch;
+        const { tokens: macroTokens } = tokenizeLineContent(
+          macroExpr,
+          lineNum,
+          indent,
+          0,
+          lines,
+          { active: false, line: lineNum, col: 1 },
+          macros,
+          1
+        );
+        macros.set(macroName, macroTokens);
       }
-      const ch = rawLine[i];
-      if (ch === " " || ch === "	") {
-        i += 1;
-        continue;
-      }
-      if (ch === "/" && rawLine[i + 1] === "/") break;
-      if (ch === "/" && rawLine[i + 1] === "*") {
-        inBlockComment = true;
-        blockCommentStartLine = lineNum;
-        blockCommentStartCol = i + 1;
-        i += 2;
-        continue;
-      }
-      const col = i + 1;
-      lineHasTokens = true;
-      if (ch === '"' || ch === "'") {
-        const quote = ch;
-        let value = "";
-        i += 1;
-        let closed = false;
-        while (i < rawLine.length) {
-          const c = rawLine[i];
-          if (c === "\\" && i + 1 < rawLine.length) {
-            const next = rawLine[i + 1];
-            if (next === "n") value += "\n";
-            else if (next === "t") value += "	";
-            else if (next === "\\") value += "\\";
-            else if (next === '"') value += '"';
-            else if (next === "'") value += "'";
-            else value += next;
-            i += 2;
-            continue;
-          }
-          if (c === quote) {
-            closed = true;
-            i += 1;
-            break;
-          }
-          value += c;
-          i += 1;
-        }
-        if (!closed) {
-          throw makeError(
-            lines,
-            "Syntax",
-            lineNum,
-            col,
-            "This text string is missing its closing quote.",
-            `Add a matching ${quote} at the end of the text on line ${lineNum}.`
-          );
-        }
-        tokens.push({ type: "STRING", value, line: lineNum, column: col, indent });
-        continue;
-      }
-      if (/[0-9]/.test(ch) || ch === "." && /[0-9]/.test(rawLine[i + 1] || "")) {
-        let numStr = "";
-        let hasDot = false;
-        while (i < rawLine.length && /[0-9.]/.test(rawLine[i])) {
-          if (rawLine[i] === ".") {
-            if (hasDot) {
-              throw makeError(
-                lines,
-                "Syntax",
-                lineNum,
-                i + 1,
-                "This number has more than one decimal point.",
-                'Remove the extra "." so the number looks like 3.14.'
-              );
-            }
-            hasDot = true;
-          }
-          numStr += rawLine[i];
-          i += 1;
-        }
-        if (numStr.endsWith(".")) {
-          throw makeError(
-            lines,
-            "Syntax",
-            lineNum,
-            col,
-            `Incomplete decimal number "${numStr}".`,
-            `Add digits after the decimal point, like ${numStr}0, or remove the dot.`
-          );
-        }
-        tokens.push({ type: "NUMBER", value: numStr, line: lineNum, column: col, indent });
-        continue;
-      }
-      if (/[a-zA-Z_]/.test(ch)) {
-        let ident = "";
-        while (i < rawLine.length && /[a-zA-Z0-9_]/.test(rawLine[i])) {
-          ident += rawLine[i];
-          i += 1;
-        }
-        const type = KEYWORDS.has(ident) ? "KEYWORD" : "IDENTIFIER";
-        tokens.push({ type, value: ident, line: lineNum, column: col, indent });
-        continue;
-      }
-      const twoChar = rawLine.slice(i, i + 2);
-      if (twoChar === "<<") {
-        tokens.push({ type: "STREAM_OUT", value: twoChar, line: lineNum, column: col, indent });
-        i += 2;
-        continue;
-      }
-      if (twoChar === "==" || twoChar === "!=" || twoChar === ">=" || twoChar === "<=") {
-        tokens.push({ type: "COMPARE", value: twoChar, line: lineNum, column: col, indent });
-        i += 2;
-        continue;
-      }
-      if (twoChar === "&&" || twoChar === "||") {
-        tokens.push({ type: "LOGICAL", value: twoChar, line: lineNum, column: col, indent });
-        i += 2;
-        continue;
-      }
-      if (twoChar === "++" || twoChar === "--") {
-        tokens.push({ type: "INC_DEC", value: twoChar, line: lineNum, column: col, indent });
-        i += 2;
-        continue;
-      }
-      if (twoChar === "+=" || twoChar === "-=" || twoChar === "*=" || twoChar === "/=" || twoChar === "%=") {
-        tokens.push({ type: "COMPOUND_ASSIGN", value: twoChar, line: lineNum, column: col, indent });
-        i += 2;
-        continue;
-      }
-      if (ch === "=") {
-        tokens.push({ type: "ASSIGN", value: ch, line: lineNum, column: col, indent });
-        i += 1;
-        continue;
-      }
-      if (ch === ">" || ch === "<") {
-        tokens.push({ type: "COMPARE", value: ch, line: lineNum, column: col, indent });
-        i += 1;
-        continue;
-      }
-      if (ch === "!") {
-        tokens.push({ type: "LOGICAL", value: ch, line: lineNum, column: col, indent });
-        i += 1;
-        continue;
-      }
-      if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%") {
-        tokens.push({ type: "OPERATOR", value: ch, line: lineNum, column: col, indent });
-        i += 1;
-        continue;
-      }
-      const singleMap = {
-        "?": "QUESTION",
-        ":": "COLON",
-        ".": "DOT",
-        "(": "LPAREN",
-        ")": "RPAREN",
-        "{": "LBRACE",
-        "}": "RBRACE",
-        "[": "LBRACKET",
-        "]": "RBRACKET",
-        ",": "COMMA",
-        ";": "SEMICOLON"
-      };
-      if (singleMap[ch]) {
-        tokens.push({ type: singleMap[ch], value: ch, line: lineNum, column: col, indent });
-        i += 1;
-        continue;
-      }
-      throw makeError(
-        lines,
-        "Syntax",
-        lineNum,
-        col,
-        `Unexpected character "${ch}".`,
-        'Check for typos or put text inside double quotes like "hello".'
-      );
+      continue;
     }
-    if (lineHasTokens) {
+    const { tokens: lineTokens, hasTokens } = tokenizeLineContent(
+      rawLine,
+      lineNum,
+      indent,
+      i,
+      lines,
+      inBlockCommentRef,
+      macros
+    );
+    tokens.push(...lineTokens);
+    if (hasTokens) {
       tokens.push({ type: "NEWLINE", value: "\n", line: lineNum, column: rawLine.length + 1, indent });
     }
   }
-  if (inBlockComment) {
+  if (inBlockCommentRef.active) {
     throw makeError(
       lines,
       "Syntax",
-      blockCommentStartLine,
-      blockCommentStartCol,
+      inBlockCommentRef.line,
+      inBlockCommentRef.col,
       'This block comment "/*" is missing its closing "*/".',
       'Add "*/" where the comment should end.'
     );
@@ -387,7 +927,10 @@ function tokenize(source) {
 function parse(tokens, source) {
   const lines = source.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   let pos = 0;
-  const peek = (offset = 0) => tokens[Math.min(pos + offset, tokens.length - 1)];
+  let insideCout = false;
+  let insideCin = false;
+  const knownTypes = /* @__PURE__ */ new Set(["string", "vector", "map", "unordered_map", "set", "unordered_set", "pair", "deque", "list", "stack", "queue", "array"]);
+  const peek = (offset = 0) => tokens[Math.min(Math.max(0, pos + offset), tokens.length - 1)];
   const advance = () => {
     const tok = peek();
     if (pos < tokens.length - 1) pos += 1;
@@ -426,6 +969,114 @@ function parse(tokens, source) {
       `Unexpected "${tok.value}" at the end of ${context}.`,
       'Put each new command on its own line or separate commands with ";".'
     );
+  };
+  const isTypeStartToken = (tok) => {
+    if (tok.type === "KEYWORD") {
+      return tok.value === "const" || CPP_TYPE_MODIFIERS.has(tok.value) || CPP_BASE_TYPES.has(tok.value);
+    }
+    if (tok.type === "IDENTIFIER") {
+      if (CPP_CONTAINER_TYPES.has(tok.value)) return true;
+      if (tok.value === "std" && peek(1).type === "DOUBLE_COLON") return true;
+      if (knownTypes.has(tok.value)) return true;
+    }
+    return false;
+  };
+  const skipTemplateArgs = () => {
+    if (peek().type !== "COMPARE" || peek().value !== "<") return "";
+    let depth = 0;
+    let raw = "";
+    while (!isAtEnd()) {
+      const t = advance();
+      raw += t.value;
+      if (t.type === "COMPARE" && t.value === "<") depth += 1;
+      else if (t.type === "COMPARE" && t.value === ">") {
+        depth -= 1;
+        if (depth <= 0) break;
+      } else if (t.type === "STREAM_IN") {
+        depth -= 2;
+        if (depth <= 0) break;
+      }
+    }
+    return raw;
+  };
+  const tryReadCppType = () => {
+    const startPos = pos;
+    let isConst = false;
+    let isStatic = false;
+    let isVirtual = false;
+    let baseType = "";
+    let hadTemplate = false;
+    let sawModifier = false;
+    let sawTypeWord = false;
+    while (!isAtEnd()) {
+      const tok = peek();
+      if (tok.type === "KEYWORD" && tok.value === "const") {
+        isConst = true;
+        sawModifier = true;
+        advance();
+        continue;
+      }
+      if (tok.type === "KEYWORD" && tok.value === "static") {
+        isStatic = true;
+        sawModifier = true;
+        advance();
+        continue;
+      }
+      if (tok.type === "KEYWORD" && tok.value === "virtual") {
+        isVirtual = true;
+        sawModifier = true;
+        advance();
+        continue;
+      }
+      if (tok.type === "KEYWORD" && CPP_TYPE_MODIFIERS.has(tok.value)) {
+        if (tok.value === "unsigned" || tok.value === "signed" || tok.value === "long" || tok.value === "short") {
+          baseType = tok.value;
+          sawTypeWord = true;
+        }
+        sawModifier = true;
+        advance();
+        continue;
+      }
+      break;
+    }
+    if (peek().type === "IDENTIFIER" && peek(1).type === "DOUBLE_COLON") {
+      const ns = peek().value;
+      if (ns === "std" || knownTypes.has(peek(2).value) || CPP_CONTAINER_TYPES.has(peek(2).value) || peek(2).value === "string") {
+        advance();
+        advance();
+      }
+    }
+    const typeTok = peek();
+    if (typeTok.type === "KEYWORD" && CPP_BASE_TYPES.has(typeTok.value)) {
+      baseType = typeTok.value;
+      sawTypeWord = true;
+      advance();
+      while (peek().type === "KEYWORD" && (peek().value === "long" || peek().value === "int" || peek().value === "double" || peek().value === "short")) {
+        baseType = peek().value;
+        advance();
+      }
+    } else if (typeTok.type === "IDENTIFIER" && (CPP_CONTAINER_TYPES.has(typeTok.value) || knownTypes.has(typeTok.value))) {
+      baseType = typeTok.value;
+      sawTypeWord = true;
+      advance();
+    } else if (!sawTypeWord) {
+      pos = startPos;
+      return null;
+    }
+    let fullType = baseType;
+    if (peek().type === "COMPARE" && peek().value === "<" && (CPP_CONTAINER_TYPES.has(baseType) || knownTypes.has(baseType))) {
+      fullType += skipTemplateArgs();
+      hadTemplate = true;
+    }
+    while (peek().type === "OPERATOR" && peek().value === "*" || peek().type === "BITWISE" && peek().value === "&" || peek().type === "LOGICAL" && peek().value === "&&" || peek().type === "KEYWORD" && peek().value === "const") {
+      if (peek().value === "const") isConst = true;
+      advance();
+    }
+    if (!sawTypeWord && !sawModifier) {
+      pos = startPos;
+      return null;
+    }
+    return { baseType, fullType, isConst, isStatic, isVirtual, hadTemplate };
   };
   const parseBraceBlock = (ownerLabel, startTok) => {
     advance();
@@ -491,52 +1142,288 @@ function parse(tokens, source) {
       'Add "end" on a new line after the block body (or use curly braces { ... }).'
     );
   };
+  const parseIndentBlock = (ownerLabel, headerIndent, startTok) => {
+    if (peek().type !== "NEWLINE" && peek().type !== "EOF") {
+      return [parseStatement()];
+    }
+    skipNewlines();
+    const body = [];
+    if (isAtEnd()) return body;
+    const firstTok = peek();
+    if (firstTok.indent <= headerIndent) {
+      throw makeError(
+        lines,
+        "Syntax",
+        startTok.line,
+        startTok.column,
+        `Expected an indented block inside ${ownerLabel} after ":".`,
+        "Indent the lines inside the block (for example, 2 spaces), or use curly braces { ... }."
+      );
+    }
+    while (!isAtEnd()) {
+      skipNewlines();
+      if (isAtEnd()) break;
+      const nextTok = peek();
+      if (nextTok.indent <= headerIndent) break;
+      body.push(parseStatement());
+    }
+    return body;
+  };
+  const parseParams = (ownerName) => {
+    if (peek().type !== "LPAREN") {
+      throw makeError(
+        lines,
+        "Syntax",
+        peek().line,
+        peek().column,
+        `Expected "(" after function name "${ownerName}".`,
+        `Example: fn ${ownerName}()`
+      );
+    }
+    advance();
+    const params = [];
+    skipNewlines();
+    if (peek().type !== "RPAREN") {
+      while (!isAtEnd()) {
+        skipNewlines();
+        if (peek().type === "KEYWORD" && peek().value === "void" && peek(1).type === "RPAREN") {
+          advance();
+          break;
+        }
+        if (peek().type === "ELLIPSIS") {
+          advance();
+          break;
+        }
+        let typeAnnotation;
+        if (isTypeStartToken(peek())) {
+          const saved = pos;
+          const t = tryReadCppType();
+          if (t && (peek().type === "IDENTIFIER" || peek().type === "COMMA" || peek().type === "RPAREN")) {
+            typeAnnotation = t.baseType;
+          } else {
+            pos = saved;
+          }
+        }
+        if (peek().type === "COMMA" || peek().type === "RPAREN") {
+          params.push({ name: `_arg${params.length}`, typeAnnotation });
+        } else {
+          const paramTok = peek();
+          if (paramTok.type !== "IDENTIFIER") {
+            throw makeError(
+              lines,
+              "Syntax",
+              paramTok.line,
+              paramTok.column,
+              "Expected a parameter name inside the parentheses.",
+              `Example: fn ${ownerName}(a, b)`
+            );
+          }
+          advance();
+          if (peek().type === "LBRACKET") {
+            advance();
+            if (peek().type !== "RBRACKET") parseExpression();
+            if (peek().type === "RBRACKET") advance();
+          }
+          let defaultValue = null;
+          if (peek().type === "ASSIGN") {
+            advance();
+            defaultValue = parseExpression();
+          }
+          params.push({ name: paramTok.value, typeAnnotation, defaultValue });
+        }
+        skipNewlines();
+        if (peek().type === "COMMA") {
+          advance();
+          continue;
+        }
+        break;
+      }
+    }
+    if (peek().type !== "RPAREN") {
+      throw makeError(
+        lines,
+        "Syntax",
+        peek().line,
+        peek().column,
+        `Expected ")" after parameters for "${ownerName}".`,
+        `Separate parameters with commas: ${ownerName}(a, b)`
+      );
+    }
+    advance();
+    return params;
+  };
   const parseProgram = () => {
     const statements = [];
     skipSeparators();
     while (!isAtEnd()) {
       const tok = peek();
       if (tok.type === "KEYWORD" && tok.value === "end") {
-        throw makeError(
-          lines,
-          "Syntax",
-          tok.line,
-          tok.column,
-          'Found an extra "end" with no matching block.',
-          'Remove this "end" or add a matching block above it.'
-        );
+        throw makeError(lines, "Syntax", tok.line, tok.column, 'Found an extra "end" with no matching block.', 'Remove this "end" or add a matching block above it.');
       }
       if (tok.type === "RBRACE") {
-        throw makeError(
-          lines,
-          "Syntax",
-          tok.line,
-          tok.column,
-          'Found an extra "}" with no matching "{".',
-          'Remove this "}" or add a matching "{" above it.'
-        );
+        throw makeError(lines, "Syntax", tok.line, tok.column, 'Found an extra "}" with no matching "{".', 'Remove this "}" or add a matching "{" above it.');
       }
       if (tok.type === "KEYWORD" && tok.value === "else") {
-        throw makeError(
-          lines,
-          "Syntax",
-          tok.line,
-          tok.column,
-          'Found "else" without a matching "if" above it.',
-          'An "else" block can only appear inside an "if" statement.'
-        );
+        throw makeError(lines, "Syntax", tok.line, tok.column, 'Found "else" without a matching "if" above it.', 'An "else" block can only appear inside an "if" statement.');
       }
       statements.push(parseStatement());
       skipSeparators();
     }
     return statements;
   };
+  const parseTypedDeclarationOrFunction = (allowNoEol = false) => {
+    const savedPos = pos;
+    const startTok = peek();
+    const tInfo = tryReadCppType();
+    if (!tInfo) {
+      pos = savedPos;
+      return null;
+    }
+    const nameTok = peek();
+    if (nameTok.type !== "IDENTIFIER") {
+      pos = savedPos;
+      return null;
+    }
+    if (peek(1).type === "LPAREN") {
+      const isUserTypeCtorCall = knownTypes.has(tInfo.baseType) && !CPP_BASE_TYPES.has(tInfo.baseType);
+      let depth = 0;
+      let scan = pos + 1;
+      while (scan < tokens.length) {
+        if (tokens[scan].type === "LPAREN") depth += 1;
+        else if (tokens[scan].type === "RPAREN") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        scan += 1;
+      }
+      let afterIdx = scan + 1;
+      while (afterIdx < tokens.length && (tokens[afterIdx].type === "KEYWORD" && (tokens[afterIdx].value === "const" || tokens[afterIdx].value === "override" || tokens[afterIdx].value === "final" || tokens[afterIdx].value === "noexcept"))) {
+        afterIdx += 1;
+      }
+      const nextAfterParen = tokens[afterIdx];
+      const looksLikeFuncDef = nextAfterParen && (nextAfterParen.type === "LBRACE" || nextAfterParen.type === "COLON" || nextAfterParen.type === "ARROW" && !isUserTypeCtorCall);
+      if (looksLikeFuncDef) {
+        advance();
+        const params = parseParams(nameTok.value);
+        while (peek().type === "KEYWORD" && (peek().value === "const" || peek().value === "override" || peek().value === "final")) {
+          advance();
+        }
+        if (peek().type === "ARROW") {
+          advance();
+          tryReadCppType();
+        }
+        let body;
+        if (peek().type === "COLON") {
+          advance();
+          body = parseIndentBlock(`function "${nameTok.value}"`, startTok.indent, startTok);
+        } else {
+          skipNewlines();
+          if (peek().type !== "LBRACE") {
+            throw makeError(lines, "Syntax", peek().line, peek().column, `Expected "{" or ":" to open function "${nameTok.value}".`, `Example: ${tInfo.baseType} ${nameTok.value}() { ... }`);
+          }
+          body = parseBraceBlock(`function "${nameTok.value}"`, startTok);
+        }
+        return {
+          kind: "Function",
+          name: nameTok.value,
+          params,
+          body,
+          returnType: tInfo.baseType,
+          line: startTok.line,
+          column: startTok.column
+        };
+      }
+    }
+    const decls = [];
+    let first = true;
+    while (first || peek().type === "COMMA") {
+      if (!first) {
+        advance();
+        while (peek().type === "OPERATOR" && peek().value === "*" || peek().type === "BITWISE" && peek().value === "&") {
+          advance();
+        }
+      }
+      first = false;
+      const vTok = peek();
+      if (vTok.type !== "IDENTIFIER") {
+        if (decls.length === 0) {
+          pos = savedPos;
+          return null;
+        }
+        break;
+      }
+      advance();
+      let isArrayDecl = false;
+      if (peek().type === "LBRACKET") {
+        isArrayDecl = true;
+        advance();
+        if (peek().type !== "RBRACKET") parseExpression();
+        if (peek().type !== "RBRACKET") {
+          throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "]" in array declaration.', "Example: int nums[3] = {1, 2, 3};");
+        }
+        advance();
+      }
+      let value = null;
+      let ctorArgs = null;
+      if (peek().type === "COMPARE" && peek().value === "==") {
+        throw makeError(lines, "Syntax", peek().line, peek().column, `Use a single "=" to assign a value.`, `Change "==" to "=": ${tInfo.baseType} ${vTok.value} = ...`);
+      }
+      if (peek().type === "ASSIGN") {
+        advance();
+        value = parseExpression();
+      } else if (peek().type === "LBRACE") {
+        value = parseBraceInit();
+      } else if (peek().type === "LPAREN") {
+        const openTok = advance();
+        ctorArgs = parseArgs(vTok.value, openTok);
+      }
+      const typeAnn = isArrayDecl ? "array" : tInfo.fullType;
+      decls.push({
+        kind: "Let",
+        name: vTok.value,
+        value,
+        ctorArgs,
+        isConst: tInfo.isConst,
+        typeAnnotation: typeAnn,
+        isArrayDecl,
+        line: startTok.line,
+        column: startTok.column
+      });
+      if (allowNoEol) break;
+    }
+    if (!allowNoEol) {
+      expectEndOfLine(`"${tInfo.baseType}" declaration`);
+    }
+    if (decls.length === 1) return decls[0];
+    return { kind: "Block", body: decls, line: startTok.line, column: startTok.column };
+  };
   const parseStatement = () => {
     skipSeparators();
     const tok = peek();
+    if (tok.type === "LBRACE") {
+      const body = parseBraceBlock("block", tok);
+      return { kind: "Block", body, line: tok.line, column: tok.column };
+    }
     if (tok.type === "INC_DEC" && peek(1).type === "IDENTIFIER") {
       const opTok = advance();
       const id = advance();
+      if (peek().type === "LBRACKET") {
+        const br = advance();
+        const index = parseExpression();
+        if (peek().type !== "RBRACKET") {
+          throw makeError(lines, "Syntax", br.line, br.column, 'Missing closing "]".', "Example: ++arr[0]");
+        }
+        advance();
+        expectEndOfLine("increment");
+        return {
+          kind: "IndexUpdate",
+          target: { kind: "Variable", name: id.value, line: id.line, column: id.column },
+          index,
+          op: opTok.value,
+          line: opTok.line,
+          column: opTok.column
+        };
+      }
       expectEndOfLine(`"${opTok.value}${id.value}"`);
       return {
         kind: "Update",
@@ -546,32 +1433,78 @@ function parse(tokens, source) {
         column: opTok.column
       };
     }
+    if (tok.type === "IDENTIFIER" && tok.value === "std" && peek(1).type === "DOUBLE_COLON") {
+      const member = peek(2);
+      if (member.type === "KEYWORD" && (member.value === "cout" || member.value === "cerr" || member.value === "clog")) {
+        advance();
+        advance();
+        return parseCout(member.value !== "cout");
+      }
+      if (member.type === "KEYWORD" && member.value === "cin") {
+        advance();
+        advance();
+        return parseCin();
+      }
+    }
     if (tok.type === "KEYWORD") {
-      if (tok.value === "let") return parseLet(false, false, void 0);
+      if (tok.value === "let") return parseLet(false, false);
       if (tok.value === "const") {
-        const next = peek(1);
-        if (next.type === "KEYWORD" && TYPE_ANNOTATIONS.has(next.value)) {
-          advance();
-          const typeTok = advance();
-          return parseLet(true, false, typeTok.value, true);
+        if (isTypeStartToken(peek(1)) && peek(1).value !== "const") {
+          const parsed = parseTypedDeclarationOrFunction(false);
+          if (parsed) return parsed;
         }
-        return parseLet(true, false, void 0);
+        return parseLet(true, false);
       }
-      if (TYPE_ANNOTATIONS.has(tok.value)) {
-        const typeTok = advance();
-        return parseLet(false, false, typeTok.value, true);
+      if (tok.value === "say" || tok.value === "print") return parseSay();
+      if (tok.value === "cout" || tok.value === "cerr" || tok.value === "clog") {
+        return parseCout(tok.value !== "cout");
       }
-      if (tok.value === "say") return parseSay();
-      if (tok.value === "cout") return parseCout();
+      if (tok.value === "cin") return parseCin();
+      if (tok.value === "clear") {
+        advance();
+        expectEndOfLine('"clear"');
+        return { kind: "Clear", line: tok.line, column: tok.column };
+      }
+      if (tok.value === "assert") return parseAssert();
+      if (tok.value === "swap") {
+        if (peek(1).type === "LPAREN") {
+          return parseSwap();
+        }
+        return parseSwap();
+      }
+      if (tok.value === "stop" || tok.value === "exit") return parseStop();
+      if (tok.value === "delete") {
+        const kw = advance();
+        if (peek().type === "LBRACKET") {
+          advance();
+          if (peek().type === "RBRACKET") advance();
+        }
+        const target = peek().type === "IDENTIFIER" ? advance().value : "";
+        expectEndOfLine('"delete"');
+        return { kind: "Delete", target, line: kw.line, column: kw.column };
+      }
+      if (tok.value === "using") return parseUsing();
+      if (tok.value === "typedef") return parseTypedef();
+      if (tok.value === "namespace") return parseNamespace();
+      if (tok.value === "try") return parseTryCatch();
+      if (tok.value === "throw") return parseThrow();
       if (tok.value === "repeat") return parseRepeat();
       if (tok.value === "while") return parseWhile();
       if (tok.value === "do") return parseDoWhile();
       if (tok.value === "for") return parseFor();
       if (tok.value === "if") return parseIf();
+      if (tok.value === "elif") {
+        throw makeError(lines, "Syntax", tok.line, tok.column, 'Found "elif" without a matching "if".', 'Place "elif" immediately after an "if" or another "elif" block.');
+      }
       if (tok.value === "switch") return parseSwitch();
       if (tok.value === "struct" || tok.value === "class") return parseStruct();
       if (tok.value === "enum") return parseEnum();
-      if (tok.value === "fn") return parseFunction();
+      if (tok.value === "fn" || tok.value === "def") return parseFunction();
+      if (tok.value === "pass") {
+        advance();
+        expectEndOfLine('"pass"');
+        return { kind: "Block", body: [], line: tok.line, column: tok.column };
+      }
       if (tok.value === "return") return parseReturn();
       if (tok.value === "break") {
         advance();
@@ -583,36 +1516,25 @@ function parse(tokens, source) {
         expectEndOfLine('"continue"');
         return { kind: "Continue", line: tok.line, column: tok.column };
       }
+      if (tok.value === "template") {
+        advance();
+        skipTemplateArgs();
+        skipNewlines();
+        return parseStatement();
+      }
+      if (isTypeStartToken(tok)) {
+        const parsed = parseTypedDeclarationOrFunction(false);
+        if (parsed) return parsed;
+      }
       if (tok.value === "this") {
-        const lhs = parsePostfix();
-        if (lhs.kind === "Member" && peek().type === "INC_DEC") {
-          const opTok = advance();
-          expectEndOfLine("member update");
-          return {
-            kind: "MemberUpdate",
-            target: lhs.target,
-            property: lhs.property,
-            op: opTok.value,
-            line: tok.line,
-            column: tok.column
-          };
-        }
-        if (lhs.kind === "Member" && (peek().type === "ASSIGN" || peek().type === "COMPOUND_ASSIGN")) {
-          const opTok = advance();
-          const value = parseExpression();
-          expectEndOfLine("member assignment");
-          return {
-            kind: "MemberAssign",
-            target: lhs.target,
-            property: lhs.property,
-            op: opTok.value,
-            value,
-            line: tok.line,
-            column: tok.column
-          };
-        }
-        expectEndOfLine("expression");
-        return { kind: "ExprStmt", expression: lhs, line: tok.line, column: tok.column };
+        return parsePostfixStatement(tok);
+      }
+    }
+    if (tok.type === "IDENTIFIER" && isTypeStartToken(tok)) {
+      const next = peek(1);
+      if (next.type === "IDENTIFIER" || next.type === "COMPARE" && next.value === "<" && CPP_CONTAINER_TYPES.has(tok.value) || tok.value === "std" && next.type === "DOUBLE_COLON" && (CPP_CONTAINER_TYPES.has(peek(2).value) || peek(2).value === "string")) {
+        const parsed = parseTypedDeclarationOrFunction(false);
+        if (parsed) return parsed;
       }
     }
     if (tok.type === "IDENTIFIER") {
@@ -653,59 +1575,22 @@ function parse(tokens, source) {
           column: id.column
         };
       }
-      if (next.type === "LPAREN" || next.type === "LBRACKET" || next.type === "DOT") {
-        const lhs = parsePostfix();
-        if (lhs.kind === "Index" && peek().type === "ASSIGN") {
-          advance();
-          const value = parseExpression();
-          expectEndOfLine("array assignment");
-          return {
-            kind: "IndexAssign",
-            target: lhs.target,
-            index: lhs.index,
-            value,
-            line: tok.line,
-            column: tok.column
-          };
-        }
-        if (lhs.kind === "Member" && peek().type === "INC_DEC") {
-          const opTok = advance();
-          expectEndOfLine("member update");
-          return {
-            kind: "MemberUpdate",
-            target: lhs.target,
-            property: lhs.property,
-            op: opTok.value,
-            line: tok.line,
-            column: tok.column
-          };
-        }
-        if (lhs.kind === "Member" && (peek().type === "ASSIGN" || peek().type === "COMPOUND_ASSIGN")) {
-          const opTok = advance();
-          const value = parseExpression();
-          expectEndOfLine("member assignment");
-          return {
-            kind: "MemberAssign",
-            target: lhs.target,
-            property: lhs.property,
-            op: opTok.value,
-            value,
-            line: tok.line,
-            column: tok.column
-          };
-        }
-        expectEndOfLine("expression");
-        return { kind: "ExprStmt", expression: lhs, line: tok.line, column: tok.column };
+      if (next.type === "LPAREN" || next.type === "LBRACKET" || next.type === "DOT" || next.type === "ARROW" || next.type === "DOUBLE_COLON") {
+        return parsePostfixStatement(tok);
       }
       const suggestion = findClosestName(tok.value, [
         "let",
         "const",
         "int",
         "double",
+        "float",
         "string",
         "bool",
+        "auto",
+        "void",
         "say",
         "cout",
+        "cin",
         "repeat",
         "while",
         "do",
@@ -715,10 +1600,19 @@ function parse(tokens, source) {
         "struct",
         "class",
         "enum",
+        "namespace",
+        "using",
+        "try",
+        "throw",
         "fn",
         "return",
         "break",
-        "continue"
+        "continue",
+        "clear",
+        "assert",
+        "swap",
+        "stop",
+        "exit"
       ]);
       throw makeError(
         lines,
@@ -726,7 +1620,7 @@ function parse(tokens, source) {
         tok.line,
         tok.column,
         `Unknown command "${tok.value}".`,
-        suggestion ? `Did you mean "${suggestion}"?` : "Try let, const, int, say, cout, for, while, do, if, switch, struct, enum, or fn."
+        suggestion ? `Did you mean "${suggestion}"?` : "Try let, const, int, auto, say, cout, assert, swap, for, while, do, if, switch, struct, class, enum, namespace, or fn."
       );
     }
     throw makeError(
@@ -735,129 +1629,342 @@ function parse(tokens, source) {
       tok.line,
       tok.column,
       `Could not understand "${tok.value || "this line"}".`,
-      "Start a line with a command like let, say, cout, if, for, while, switch, struct, or fn."
+      "Start a line with a command like let, int, say, cout, if, for, while, switch, struct, class, or fn."
     );
   };
-  const parseLet = (isConst, allowNoEol = false, typeAnnotation, alreadyConsumedKeyword = false) => {
-    const kw = alreadyConsumedKeyword ? peek(-1) : advance();
+  const parsePostfixStatement = (tok) => {
+    const lhs = parsePostfix();
+    if (lhs.kind === "Index") {
+      if (peek().type === "INC_DEC") {
+        const opTok = advance();
+        expectEndOfLine("array/map update");
+        return {
+          kind: "IndexUpdate",
+          target: lhs.target,
+          index: lhs.index,
+          op: opTok.value,
+          line: tok.line,
+          column: tok.column
+        };
+      }
+      if (peek().type === "ASSIGN" || peek().type === "COMPOUND_ASSIGN") {
+        const opTok = advance();
+        const value = parseExpression();
+        expectEndOfLine("array/map assignment");
+        return {
+          kind: "IndexAssign",
+          target: lhs.target,
+          index: lhs.index,
+          op: opTok.value,
+          value,
+          line: tok.line,
+          column: tok.column
+        };
+      }
+    }
+    if (lhs.kind === "Member") {
+      if (peek().type === "INC_DEC") {
+        const opTok = advance();
+        expectEndOfLine("member update");
+        return {
+          kind: "MemberUpdate",
+          target: lhs.target,
+          property: lhs.property,
+          op: opTok.value,
+          line: tok.line,
+          column: tok.column
+        };
+      }
+      if (peek().type === "ASSIGN" || peek().type === "COMPOUND_ASSIGN") {
+        const opTok = advance();
+        const value = parseExpression();
+        expectEndOfLine("member assignment");
+        return {
+          kind: "MemberAssign",
+          target: lhs.target,
+          property: lhs.property,
+          op: opTok.value,
+          value,
+          line: tok.line,
+          column: tok.column
+        };
+      }
+    }
+    expectEndOfLine("expression");
+    return { kind: "ExprStmt", expression: lhs, line: tok.line, column: tok.column };
+  };
+  const parseLet = (isConst, allowNoEol = false) => {
+    const kw = advance();
     const nameTok = peek();
     if (nameTok.type === "NEWLINE" || nameTok.type === "EOF") {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        `Incomplete "${kw.value}" statement \u2014 missing variable name.`,
-        `Try writing: ${kw.value} score = 10`
-      );
+      throw makeError(lines, "Syntax", kw.line, kw.column, `Incomplete "${kw.value}" statement \u2014 missing variable name.`, `Try writing: ${kw.value} score = 10`);
     }
     if (nameTok.type === "KEYWORD") {
-      throw makeError(
-        lines,
-        "Syntax",
-        nameTok.line,
-        nameTok.column,
-        `"${nameTok.value}" is a reserved keyword and cannot be used as a variable name.`,
-        'Choose a different name like "score", "hero", or "count".'
-      );
+      throw makeError(lines, "Syntax", nameTok.line, nameTok.column, `"${nameTok.value}" is a reserved keyword and cannot be used as a variable name.`, 'Choose a different name like "score", "hero", or "count".');
     }
     if (nameTok.type !== "IDENTIFIER") {
-      throw makeError(
-        lines,
-        "Syntax",
-        nameTok.line,
-        nameTok.column,
-        `"${nameTok.value}" is not a valid variable name.`,
-        "Variable names must start with a letter or underscore (e.g. score, playerName)."
-      );
+      throw makeError(lines, "Syntax", nameTok.line, nameTok.column, `"${nameTok.value}" is not a valid variable name.`, "Variable names must start with a letter or underscore (e.g. score, playerName).");
     }
     advance();
     const eqTok = peek();
     if (eqTok.type === "COMPARE" && eqTok.value === "==") {
-      throw makeError(
-        lines,
-        "Syntax",
-        eqTok.line,
-        eqTok.column,
-        `Use a single "=" to assign a value with "${kw.value}".`,
-        `Change "==" to "=": ${kw.value} ${nameTok.value} = ...`
-      );
+      throw makeError(lines, "Syntax", eqTok.line, eqTok.column, `Use a single "=" to assign a value with "${kw.value}".`, `Change "==" to "=": ${kw.value} ${nameTok.value} = ...`);
     }
     if (eqTok.type !== "ASSIGN") {
-      throw makeError(
-        lines,
-        "Syntax",
-        eqTok.line,
-        eqTok.column,
-        `Expected "=" after variable name "${nameTok.value}".`,
-        `Write: ${kw.value} ${nameTok.value} = 10`
-      );
+      throw makeError(lines, "Syntax", eqTok.line, eqTok.column, `Expected "=" after variable name "${nameTok.value}".`, `Write: ${kw.value} ${nameTok.value} = 10`);
     }
     advance();
     if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().type === "SEMICOLON") {
-      throw makeError(
-        lines,
-        "Syntax",
-        eqTok.line,
-        eqTok.column,
-        `Missing a value after "${kw.value} ${nameTok.value} =".`,
-        `Give "${nameTok.value}" a value, like: ${kw.value} ${nameTok.value} = 0`
-      );
+      throw makeError(lines, "Syntax", eqTok.line, eqTok.column, `Missing a value after "${kw.value} ${nameTok.value} =".`, `Give "${nameTok.value}" a value, like: ${kw.value} ${nameTok.value} = 0`);
     }
     const value = parseExpression();
-    if (!allowNoEol) {
-      expectEndOfLine(`"${kw.value} ${nameTok.value}"`);
-    }
+    if (!allowNoEol) expectEndOfLine(`"${kw.value} ${nameTok.value}"`);
     return {
       kind: "Let",
       name: nameTok.value,
       value,
       isConst,
-      typeAnnotation,
       line: kw.line,
       column: kw.column
     };
   };
   const parseSay = () => {
     const kw = advance();
-    if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().type === "SEMICOLON") {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        'Nothing to print after "say".',
-        'Add text, a number, or a variable after "say". Example: say "Hello world!"'
-      );
+    if (peek().type === "LPAREN") {
+      const saved = pos;
+      const open = advance();
+      const args = parseArgs(kw.value, open);
+      const after = peek();
+      if (after.type === "NEWLINE" || after.type === "EOF" || after.type === "SEMICOLON" || after.type === "RBRACE") {
+        expectEndOfLine(`"${kw.value}"`);
+        return { kind: "Say", expressions: args, line: kw.line, column: kw.column };
+      }
+      pos = saved;
     }
-    const expression = parseExpression();
-    expectEndOfLine('"say"');
-    return { kind: "Say", expression, line: kw.line, column: kw.column };
+    if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().type === "SEMICOLON") {
+      throw makeError(lines, "Syntax", kw.line, kw.column, `Nothing to print after "${kw.value}".`, `Add text, a number, or a variable after "${kw.value}". Example: ${kw.value} "Hello world!"`);
+    }
+    const expressions = [parseExpression()];
+    while (peek().type === "COMMA") {
+      advance();
+      skipNewlines();
+      expressions.push(parseExpression());
+    }
+    expectEndOfLine(`"${kw.value}"`);
+    return { kind: "Say", expressions, line: kw.line, column: kw.column };
   };
-  const parseCout = () => {
+  const parseCout = (isError = false) => {
     const kw = advance();
     if (peek().type !== "STREAM_OUT") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        'Expected "<<" after "cout".',
-        'Example: cout << "Hello " << name << endl'
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, `Expected "<<" after "${kw.value}".`, `Example: ${kw.value} << "Hello " << name << endl`);
     }
     const parts = [];
-    while (peek().type === "STREAM_OUT") {
-      advance();
-      if (peek().type === "KEYWORD" && peek().value === "endl") {
+    const prevInside = insideCout;
+    insideCout = true;
+    try {
+      while (peek().type === "STREAM_OUT") {
         advance();
-        parts.push("endl");
-      } else {
-        parts.push(parseExpression());
+        skipNewlines();
+        if (peek().type === "IDENTIFIER" && peek().value === "std" && peek(1).type === "DOUBLE_COLON" && peek(2).type === "KEYWORD" && peek(2).value === "endl") {
+          advance();
+          advance();
+          advance();
+          parts.push("endl");
+        } else if (peek().type === "KEYWORD" && peek().value === "endl") {
+          advance();
+          parts.push("endl");
+        } else {
+          parts.push(parseExpression());
+        }
       }
+    } finally {
+      insideCout = prevInside;
     }
-    expectEndOfLine('"cout"');
-    return { kind: "Cout", parts, line: kw.line, column: kw.column };
+    expectEndOfLine(`"${kw.value}"`);
+    return { kind: "Cout", parts, isError, line: kw.line, column: kw.column };
+  };
+  const parseCin = () => {
+    const kw = advance();
+    if (peek().type !== "STREAM_IN") {
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected ">>" after "cin".', "Example: cin >> name");
+    }
+    const targets = [];
+    const prevInside = insideCin;
+    insideCin = true;
+    try {
+      while (peek().type === "STREAM_IN") {
+        advance();
+        targets.push(parsePostfix());
+      }
+    } finally {
+      insideCin = prevInside;
+    }
+    expectEndOfLine('"cin"');
+    return { kind: "Cin", targets, line: kw.line, column: kw.column };
+  };
+  const parseUsing = () => {
+    const kw = advance();
+    if (peek().type === "IDENTIFIER" && peek().value === "namespace") {
+    }
+    if (peek().type === "KEYWORD" && peek().value === "namespace") {
+      advance();
+      const nameTok = peek();
+      if (nameTok.type !== "IDENTIFIER") {
+        throw makeError(lines, "Syntax", nameTok.line, nameTok.column, 'Expected a namespace name after "using namespace".', "Example: using namespace std;");
+      }
+      advance();
+      expectEndOfLine('"using namespace"');
+      return { kind: "UsingNamespace", name: nameTok.value, line: kw.line, column: kw.column };
+    }
+    const aliasTok = peek();
+    if (aliasTok.type === "IDENTIFIER" && peek(1).type === "ASSIGN") {
+      advance();
+      advance();
+      const targetInfo = tryReadCppType();
+      const targetName = targetInfo ? targetInfo.baseType : peek().value;
+      if (!targetInfo && !isAtEnd()) advance();
+      knownTypes.add(aliasTok.value);
+      expectEndOfLine('"using"');
+      return { kind: "TypeAlias", alias: aliasTok.value, target: targetName, line: kw.line, column: kw.column };
+    }
+    while (!isAtEnd() && peek().type !== "SEMICOLON" && peek().type !== "NEWLINE") advance();
+    expectEndOfLine('"using"');
+    return { kind: "UsingNamespace", name: "std", line: kw.line, column: kw.column };
+  };
+  const parseTypedef = () => {
+    const kw = advance();
+    const tInfo = tryReadCppType();
+    const aliasTok = peek();
+    if (aliasTok.type === "IDENTIFIER") {
+      advance();
+      knownTypes.add(aliasTok.value);
+      expectEndOfLine('"typedef"');
+      return { kind: "TypeAlias", alias: aliasTok.value, target: tInfo?.baseType ?? "auto", line: kw.line, column: kw.column };
+    }
+    while (!isAtEnd() && peek().type !== "SEMICOLON" && peek().type !== "NEWLINE") advance();
+    expectEndOfLine('"typedef"');
+    return { kind: "TypeAlias", alias: "_alias", target: "auto", line: kw.line, column: kw.column };
+  };
+  const parseNamespace = () => {
+    const kw = advance();
+    const nameTok = peek();
+    if (nameTok.type !== "IDENTIFIER") {
+      throw makeError(lines, "Syntax", nameTok.line, nameTok.column, 'Expected a name after "namespace".', "Example: namespace Math { int add(int a, int b) { return a + b; } }");
+    }
+    advance();
+    skipNewlines();
+    if (peek().type !== "LBRACE") {
+      throw makeError(lines, "Syntax", peek().line, peek().column, `Expected "{" after namespace "${nameTok.value}".`, `Example: namespace ${nameTok.value} { ... }`);
+    }
+    const body = parseBraceBlock(`namespace "${nameTok.value}"`, kw);
+    return { kind: "Namespace", name: nameTok.value, body, line: kw.line, column: kw.column };
+  };
+  const parseTryCatch = () => {
+    const kw = advance();
+    skipNewlines();
+    if (peek().type !== "LBRACE") {
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "{" after "try".', "Example: try { ... } catch (const string& e) { ... }");
+    }
+    const tryBody = parseBraceBlock('"try"', kw);
+    skipNewlines();
+    if (peek().type !== "KEYWORD" || peek().value !== "catch") {
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "catch" after "try" block.', "Example: try { ... } catch (e) { cout << e << endl; }");
+    }
+    advance();
+    let catchVar = null;
+    if (peek().type === "LPAREN") {
+      advance();
+      if (peek().type === "ELLIPSIS") {
+        advance();
+      } else {
+        if (isTypeStartToken(peek()) || peek().type === "IDENTIFIER" && CPP_EXCEPTION_TYPES.has(peek().value)) {
+          const saved = pos;
+          const t = tryReadCppType();
+          if (!t) {
+            if (peek().type === "IDENTIFIER" && CPP_EXCEPTION_TYPES.has(peek().value)) {
+              advance();
+              while (peek().type === "BITWISE" && peek().value === "&" || peek().type === "KEYWORD" && peek().value === "const") advance();
+            } else {
+              pos = saved;
+            }
+          }
+        }
+        if (peek().type === "IDENTIFIER") {
+          catchVar = advance().value;
+        }
+      }
+      if (peek().type !== "RPAREN") {
+        throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected ")" in catch clause.', "Example: catch (const string& e)");
+      }
+      advance();
+    }
+    skipNewlines();
+    if (peek().type !== "LBRACE") {
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "{" after "catch".', "Example: catch (e) { say e }");
+    }
+    const catchBody = parseBraceBlock('"catch"', kw);
+    return { kind: "TryCatch", tryBody, catchVar, catchBody, line: kw.line, column: kw.column };
+  };
+  const parseThrow = () => {
+    const kw = advance();
+    if (peek().type === "SEMICOLON" || peek().type === "NEWLINE" || peek().type === "EOF" || peek().type === "RBRACE") {
+      expectEndOfLine('"throw"');
+      return { kind: "Throw", value: null, line: kw.line, column: kw.column };
+    }
+    const value = parseExpression();
+    expectEndOfLine('"throw"');
+    return { kind: "Throw", value, line: kw.line, column: kw.column };
+  };
+  const parseAssert = () => {
+    const kw = advance();
+    if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().type === "SEMICOLON") {
+      throw makeError(lines, "Syntax", kw.line, kw.column, 'Nothing to check after "assert".', 'Example: assert score >= 10, "Score must be at least 10"');
+    }
+    const condition = parseExpression();
+    let message = null;
+    if (peek().type === "COMMA") {
+      advance();
+      message = parseExpression();
+    }
+    expectEndOfLine('"assert"');
+    return { kind: "Assert", condition, message, line: kw.line, column: kw.column };
+  };
+  const parseSwap = () => {
+    const kw = advance();
+    const hasParens = peek().type === "LPAREN";
+    if (hasParens) advance();
+    const leftTok = peek();
+    if (leftTok.type !== "IDENTIFIER") {
+      throw makeError(lines, "Syntax", leftTok.line, leftTok.column, 'Expected the first variable name after "swap".', "Example: swap a, b  or  swap(a, b)");
+    }
+    advance();
+    if (peek().type !== "COMMA") {
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "," between the two variable names in "swap".', `Example: swap ${leftTok.value}, otherVar`);
+    }
+    advance();
+    const rightTok = peek();
+    if (rightTok.type !== "IDENTIFIER") {
+      throw makeError(lines, "Syntax", rightTok.line, rightTok.column, 'Expected the second variable name after "," in "swap".', `Example: swap ${leftTok.value}, otherVar`);
+    }
+    advance();
+    if (hasParens) {
+      if (peek().type !== "RPAREN") {
+        throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected ")" to close swap(...).', `Example: swap(${leftTok.value}, ${rightTok.value})`);
+      }
+      advance();
+    }
+    expectEndOfLine('"swap"');
+    return { kind: "Swap", left: leftTok.value, right: rightTok.value, line: kw.line, column: kw.column };
+  };
+  const parseStop = () => {
+    const kw = advance();
+    if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().type === "SEMICOLON" || peek().type === "RBRACE" || peek().type === "KEYWORD" && (peek().value === "end" || peek().value === "else")) {
+      expectEndOfLine(`"${kw.value}"`);
+      return { kind: "Stop", message: null, line: kw.line, column: kw.column };
+    }
+    const message = parseExpression();
+    expectEndOfLine(`"${kw.value}"`);
+    return { kind: "Stop", message, line: kw.line, column: kw.column };
   };
   const parseReturn = () => {
     const kw = advance();
@@ -873,166 +1980,260 @@ function parse(tokens, source) {
     const kw = advance();
     const nameTok = peek();
     if (nameTok.type !== "IDENTIFIER") {
-      throw makeError(
-        lines,
-        "Syntax",
-        nameTok.line,
-        nameTok.column,
-        'Expected a function name after "fn".',
-        "Example: fn add(a, b) { return a + b }"
-      );
+      throw makeError(lines, "Syntax", nameTok.line, nameTok.column, `Expected a function name after "${kw.value}".`, `Example: ${kw.value} add(a, b) { return a + b }`);
     }
     advance();
-    if (peek().type !== "LPAREN") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        `Expected "(" after function name "${nameTok.value}".`,
-        `Example: fn ${nameTok.value}()`
-      );
+    const params = parseParams(nameTok.value);
+    if (peek().type === "ARROW") {
+      advance();
+      tryReadCppType();
     }
-    advance();
-    const params = [];
-    if (peek().type !== "RPAREN") {
-      while (true) {
-        if (peek().type === "KEYWORD" && TYPE_ANNOTATIONS.has(peek().value)) {
-          advance();
-        }
-        const paramTok = peek();
-        if (paramTok.type !== "IDENTIFIER") {
-          throw makeError(
-            lines,
-            "Syntax",
-            paramTok.line,
-            paramTok.column,
-            "Expected a parameter name inside the parentheses.",
-            `Example: fn ${nameTok.value}(a, b)`
-          );
-        }
-        advance();
-        params.push(paramTok.value);
-        if (peek().type === "COMMA") {
-          advance();
-          continue;
-        }
-        break;
-      }
+    let body;
+    if (peek().type === "COLON") {
+      advance();
+      body = parseIndentBlock(`function "${nameTok.value}"`, kw.indent, kw);
+    } else if (peek().type === "LBRACE") {
+      body = parseBraceBlock(`function "${nameTok.value}"`, kw);
+    } else {
+      body = parseEndBlock(`function "${nameTok.value}"`, kw);
     }
-    if (peek().type !== "RPAREN") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        `Expected ")" after parameters for "${nameTok.value}".`,
-        `Separate parameters with commas: fn ${nameTok.value}(a, b)`
-      );
-    }
-    advance();
-    const body = peek().type === "LBRACE" ? parseBraceBlock(`function "${nameTok.value}"`, kw) : parseEndBlock(`function "${nameTok.value}"`, kw);
-    return {
-      kind: "Function",
-      name: nameTok.value,
-      params,
-      body,
-      line: kw.line,
-      column: kw.column
-    };
+    return { kind: "Function", name: nameTok.value, params, body, line: kw.line, column: kw.column };
   };
   const parseStruct = () => {
     const kw = advance();
+    const isClass = kw.value === "class";
     const nameTok = peek();
     if (nameTok.type !== "IDENTIFIER") {
-      throw makeError(
-        lines,
-        "Syntax",
-        nameTok.line,
-        nameTok.column,
-        `Expected a name after "${kw.value}".`,
-        `Example: ${kw.value} Point { x; y }`
-      );
+      throw makeError(lines, "Syntax", nameTok.line, nameTok.column, `Expected a name after "${kw.value}".`, `Example: ${kw.value} Point { x; y }`);
     }
     advance();
-    const useBraces = peek().type === "LBRACE";
+    knownTypes.add(nameTok.value);
+    let baseClass;
+    let useColon = false;
+    if (peek().type === "COLON") {
+      if (peek(1).type === "NEWLINE" || peek(1).type === "EOF") {
+        advance();
+        useColon = true;
+      } else {
+        advance();
+        if (peek().type === "KEYWORD" && (peek().value === "public" || peek().value === "private" || peek().value === "protected")) {
+          advance();
+        }
+        if (peek().type === "IDENTIFIER") {
+          baseClass = advance().value;
+        }
+        if (peek().type === "COLON") {
+          advance();
+          useColon = true;
+        }
+      }
+    }
+    skipNewlines();
+    const useBraces = !useColon && peek().type === "LBRACE";
     if (useBraces) advance();
     const fields = [];
     const methods = [];
+    let currentAccess = "public";
     skipSeparators();
     while (!isAtEnd()) {
       const tok = peek();
+      if (useColon && tok.indent <= kw.indent) {
+        return { kind: "Struct", name: nameTok.value, isClass, baseClass, fields, methods, line: kw.line, column: kw.column };
+      }
       if (useBraces && tok.type === "RBRACE") {
         advance();
         if (peek().type === "SEMICOLON") advance();
-        return { kind: "Struct", name: nameTok.value, fields, methods, line: kw.line, column: kw.column };
+        return { kind: "Struct", name: nameTok.value, isClass, baseClass, fields, methods, line: kw.line, column: kw.column };
       }
-      if (!useBraces && tok.type === "KEYWORD" && tok.value === "end") {
+      if (!useBraces && !useColon && tok.type === "KEYWORD" && tok.value === "end") {
         advance();
         expectEndOfLine('"end"');
-        return { kind: "Struct", name: nameTok.value, fields, methods, line: kw.line, column: kw.column };
+        return { kind: "Struct", name: nameTok.value, isClass, baseClass, fields, methods, line: kw.line, column: kw.column };
       }
-      if (tok.type === "KEYWORD" && tok.value === "fn") {
-        methods.push(parseFunction());
+      if (tok.type === "KEYWORD" && (tok.value === "public" || tok.value === "private" || tok.value === "protected") && peek(1).type === "COLON") {
+        currentAccess = tok.value;
+        advance();
+        advance();
         skipSeparators();
         continue;
       }
-      if (tok.type === "KEYWORD" && (tok.value === "let" || TYPE_ANNOTATIONS.has(tok.value))) {
+      if (tok.type === "BITWISE" && tok.value === "~" && peek(1).type === "IDENTIFIER") {
         advance();
+        const dName = advance().value;
+        parseParams(`~${dName}`);
+        if (peek().type === "LBRACE") parseBraceBlock(`destructor "~${dName}"`, tok);
+        skipSeparators();
+        continue;
       }
-      const fieldTok = peek();
-      if (fieldTok.type !== "IDENTIFIER") {
-        throw makeError(
-          lines,
-          "Syntax",
-          fieldTok.line,
-          fieldTok.column,
-          `Expected a field name or "fn" method inside "${nameTok.value}".`,
-          "Example: struct Point { x; y }"
-        );
+      if (tok.type === "KEYWORD" && (tok.value === "fn" || tok.value === "def")) {
+        const fnStmt = parseFunction();
+        methods.push({
+          name: fnStmt.name,
+          params: fnStmt.params,
+          body: fnStmt.body,
+          isPrivate: currentAccess === "private" || currentAccess === "protected",
+          line: fnStmt.line,
+          column: fnStmt.column
+        });
+        skipSeparators();
+        continue;
       }
-      advance();
-      let defaultValue = null;
-      if (peek().type === "ASSIGN") {
+      if (tok.type === "KEYWORD" && tok.value === "pass") {
         advance();
-        defaultValue = parseExpression();
+        expectEndOfLine('"pass"');
+        skipSeparators();
+        continue;
       }
-      fields.push({ name: fieldTok.value, defaultValue });
-      if (peek().type === "COMMA") advance();
+      if (tok.type === "IDENTIFIER" && tok.value === nameTok.value && peek(1).type === "LPAREN") {
+        advance();
+        const params = parseParams(nameTok.value);
+        const initializers = [];
+        if (peek().type === "COLON") {
+          advance();
+          while (!isAtEnd() && peek().type !== "LBRACE") {
+            if (peek().type !== "IDENTIFIER") break;
+            const fieldName = advance().value;
+            if (peek().type === "LPAREN" || peek().type === "LBRACE") {
+              const isBrace = peek().type === "LBRACE";
+              const openTok = advance();
+              const args = [];
+              const closeType = isBrace ? "RBRACE" : "RPAREN";
+              if (peek().type !== closeType) {
+                while (!isAtEnd()) {
+                  args.push(parseExpression());
+                  if (peek().type === "COMMA") {
+                    advance();
+                    continue;
+                  }
+                  break;
+                }
+              }
+              if (peek().type !== closeType) {
+                throw makeError(lines, "Syntax", openTok.line, openTok.column, "Unclosed member initializer.", "Example: Point(int a) : x(a) {}");
+              }
+              advance();
+              initializers.push({ field: fieldName, args });
+            }
+            if (peek().type === "COMMA") {
+              advance();
+              continue;
+            }
+            break;
+          }
+        }
+        skipNewlines();
+        const body = peek().type === "LBRACE" ? parseBraceBlock(`constructor "${nameTok.value}"`, tok) : [];
+        methods.push({
+          name: nameTok.value,
+          params,
+          body,
+          isConstructor: true,
+          initializers,
+          isPrivate: false,
+          line: tok.line,
+          column: tok.column
+        });
+        skipSeparators();
+        continue;
+      }
+      const savedPos = pos;
+      let isConstField = false;
+      let isStaticMember = false;
+      let fieldType;
+      if (tok.type === "KEYWORD" && tok.value === "let") {
+        advance();
+      } else if (isTypeStartToken(tok)) {
+        const tInfo = tryReadCppType();
+        if (tInfo) {
+          isConstField = tInfo.isConst;
+          isStaticMember = tInfo.isStatic;
+          fieldType = tInfo.fullType;
+        } else {
+          pos = savedPos;
+        }
+      }
+      const memberTok = peek();
+      if (memberTok.type !== "IDENTIFIER") {
+        throw makeError(lines, "Syntax", memberTok.line, memberTok.column, `Expected a field name or method inside "${nameTok.value}".`, "Example: struct Point { int x = 0; int y = 0; }");
+      }
+      if (peek(1).type === "LPAREN" && fieldType) {
+        advance();
+        const params = parseParams(memberTok.value);
+        while (peek().type === "KEYWORD" && (peek().value === "const" || peek().value === "override" || peek().value === "final" || peek().value === "virtual")) {
+          advance();
+        }
+        skipNewlines();
+        if (peek().type === "LBRACE") {
+          const body = parseBraceBlock(`method "${memberTok.value}"`, memberTok);
+          methods.push({
+            name: memberTok.value,
+            params,
+            body,
+            isPrivate: currentAccess === "private" || currentAccess === "protected",
+            isStatic: isStaticMember,
+            line: memberTok.line,
+            column: memberTok.column
+          });
+          skipSeparators();
+          continue;
+        }
+        if (peek().type === "ASSIGN") {
+          advance();
+          parseExpression();
+          skipSeparators();
+          continue;
+        }
+      }
+      let firstField = true;
+      while (firstField || peek().type === "COMMA") {
+        if (!firstField) advance();
+        firstField = false;
+        const fTok = peek();
+        if (fTok.type !== "IDENTIFIER") break;
+        advance();
+        let defaultValue = null;
+        let initArgs = null;
+        if (peek().type === "ASSIGN") {
+          advance();
+          defaultValue = parseExpression();
+        } else if (peek().type === "LBRACE") {
+          defaultValue = parseBraceInit();
+        } else if (peek().type === "LPAREN") {
+          const openTok = advance();
+          initArgs = parseArgs(fTok.value, openTok);
+        }
+        fields.push({
+          name: fTok.value,
+          typeAnnotation: fieldType,
+          defaultValue,
+          initArgs,
+          isPrivate: currentAccess === "private" || currentAccess === "protected",
+          isStatic: isStaticMember,
+          isConst: isConstField
+        });
+      }
       skipSeparators();
     }
-    throw makeError(
-      lines,
-      "Syntax",
-      kw.line,
-      kw.column,
-      `The ${kw.value} "${nameTok.value}" is missing its closing ${useBraces ? '"}"' : '"end"'}.`,
-      `Close the definition with ${useBraces ? "}" : "end"}.`
-    );
+    throw makeError(lines, "Syntax", kw.line, kw.column, `The ${kw.value} "${nameTok.value}" is missing its closing ${useBraces ? '"}"' : '"end"'}.`, `Close the definition with ${useBraces ? "}" : "end"}.`);
   };
   const parseEnum = () => {
     const kw = advance();
+    if (peek().type === "KEYWORD" && (peek().value === "class" || peek().value === "struct")) {
+      advance();
+    }
     const nameTok = peek();
     if (nameTok.type !== "IDENTIFIER") {
-      throw makeError(
-        lines,
-        "Syntax",
-        nameTok.line,
-        nameTok.column,
-        'Expected a name after "enum".',
-        "Example: enum Color { RED, GREEN, BLUE }"
-      );
+      throw makeError(lines, "Syntax", nameTok.line, nameTok.column, 'Expected a name after "enum".', "Example: enum Color { RED, GREEN, BLUE }");
     }
     advance();
+    knownTypes.add(nameTok.value);
+    if (peek().type === "COLON") {
+      advance();
+      tryReadCppType();
+    }
+    skipNewlines();
     if (peek().type !== "LBRACE") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        `Expected "{" after enum "${nameTok.value}".`,
-        `Example: enum ${nameTok.value} { ONE, TWO }`
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, `Expected "{" after enum "${nameTok.value}".`, `Example: enum ${nameTok.value} { ONE, TWO }`);
     }
     advance();
     const members = [];
@@ -1040,14 +2241,7 @@ function parse(tokens, source) {
     while (!isAtEnd() && peek().type !== "RBRACE") {
       const mTok = peek();
       if (mTok.type !== "IDENTIFIER") {
-        throw makeError(
-          lines,
-          "Syntax",
-          mTok.line,
-          mTok.column,
-          `Expected an enum member name inside "${nameTok.value}".`,
-          "Example: enum Direction { NORTH, SOUTH, EAST, WEST }"
-        );
+        throw makeError(lines, "Syntax", mTok.line, mTok.column, `Expected an enum member name inside "${nameTok.value}".`, "Example: enum Direction { NORTH, SOUTH, EAST, WEST }");
       }
       advance();
       let value = null;
@@ -1060,14 +2254,7 @@ function parse(tokens, source) {
       skipSeparators();
     }
     if (peek().type !== "RBRACE") {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        `Enum "${nameTok.value}" is missing its closing "}".`,
-        'Add "}" at the end of the enum list.'
-      );
+      throw makeError(lines, "Syntax", kw.line, kw.column, `Enum "${nameTok.value}" is missing its closing "}".`, 'Add "}" at the end of the enum list.');
     }
     advance();
     if (peek().type === "SEMICOLON") advance();
@@ -1077,36 +2264,16 @@ function parse(tokens, source) {
     const kw = advance();
     const headerIndent = kw.indent;
     if (peek().type === "NEWLINE" || peek().type === "EOF") {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        'Incomplete "repeat" loop \u2014 missing count.',
-        "Example: repeat 5 times"
-      );
+      throw makeError(lines, "Syntax", kw.line, kw.column, 'Incomplete "repeat" loop \u2014 missing count.', "Example: repeat 5 times");
     }
     const count = parseExpression();
     const timesTok = peek();
     if (timesTok.type !== "KEYWORD" || timesTok.value !== "times") {
-      throw makeError(
-        lines,
-        "Syntax",
-        timesTok.line,
-        timesTok.column,
-        'Missing "times" keyword in your "repeat" loop.',
-        "Write the loop header like: repeat 3 times"
-      );
+      throw makeError(lines, "Syntax", timesTok.line, timesTok.column, 'Missing "times" keyword in your "repeat" loop.', "Write the loop header like: repeat 3 times");
     }
     advance();
     if (peek().type === "LBRACE") {
-      return {
-        kind: "Repeat",
-        count,
-        body: parseBraceBlock('"repeat" loop', kw),
-        line: kw.line,
-        column: kw.column
-      };
+      return { kind: "Repeat", count, body: parseBraceBlock('"repeat" loop', kw), line: kw.line, column: kw.column };
     }
     if (peek().type !== "NEWLINE" && peek().type !== "EOF") {
       const body2 = [];
@@ -1122,28 +2289,14 @@ function parse(tokens, source) {
         advance();
         expectEndOfLine('"end"');
       } else {
-        throw makeError(
-          lines,
-          "Syntax",
-          kw.line,
-          kw.column,
-          `This "repeat" loop on line ${kw.line} is missing its closing "end".`,
-          'Add "end" or wrap the body in curly braces { ... }.'
-        );
+        throw makeError(lines, "Syntax", kw.line, kw.column, `This "repeat" loop on line ${kw.line} is missing its closing "end".`, 'Add "end" or wrap the body in curly braces { ... }.');
       }
       return { kind: "Repeat", count, body: body2, line: kw.line, column: kw.column };
     }
     skipNewlines();
     const body = [];
     if (isAtEnd()) {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        `Empty "repeat" loop on line ${kw.line}.`,
-        'Add indented commands below it, or close it with "end".'
-      );
+      throw makeError(lines, "Syntax", kw.line, kw.column, `Empty "repeat" loop on line ${kw.line}.`, 'Add indented commands below it, or close it with "end".');
     }
     const firstBodyTok = peek();
     if (firstBodyTok.type === "KEYWORD" && firstBodyTok.value === "end") {
@@ -1164,78 +2317,54 @@ function parse(tokens, source) {
           break;
         }
         if (nextTok.type === "KEYWORD" && nextTok.value === "end") {
-          throw makeError(
-            lines,
-            "Syntax",
-            nextTok.line,
-            nextTok.column,
-            'Unexpected indented "end" inside "repeat" loop.',
-            'Line up "end" with the start of the "repeat" line, or remove it if using indentation.'
-          );
+          throw makeError(lines, "Syntax", nextTok.line, nextTok.column, 'Unexpected indented "end" inside "repeat" loop.', 'Line up "end" with the start of the "repeat" line, or remove it if using indentation.');
         }
         if (nextTok.type === "KEYWORD" && nextTok.value === "else") {
-          throw makeError(
-            lines,
-            "Syntax",
-            nextTok.line,
-            nextTok.column,
-            'Found "else" inside a "repeat" loop with no matching "if".',
-            '"else" can only be used with an "if" statement.'
-          );
+          throw makeError(lines, "Syntax", nextTok.line, nextTok.column, 'Found "else" inside a "repeat" loop with no matching "if".', '"else" can only be used with an "if" statement.');
         }
         body.push(parseStatement());
       }
     } else {
-      return {
-        kind: "Repeat",
-        count,
-        body: parseEndBlock('"repeat" loop', kw),
-        line: kw.line,
-        column: kw.column
-      };
+      return { kind: "Repeat", count, body: parseEndBlock('"repeat" loop', kw), line: kw.line, column: kw.column };
     }
     return { kind: "Repeat", count, body, line: kw.line, column: kw.column };
   };
   const parseWhile = () => {
     const kw = advance();
     if (peek().type === "NEWLINE" || peek().type === "EOF") {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        'Incomplete "while" loop \u2014 missing condition.',
-        "Example: while (count > 0) { count-- }"
-      );
+      throw makeError(lines, "Syntax", kw.line, kw.column, 'Incomplete "while" loop \u2014 missing condition.', "Example: while (count > 0) { count-- }");
     }
+    const hadParen = peek().type === "LPAREN";
     const condition = parseExpression();
     if (peek().type === "KEYWORD" && peek().value === "then") advance();
-    const body = peek().type === "LBRACE" ? parseBraceBlock('"while" loop', kw) : parseEndBlock('"while" loop', kw);
+    let body;
+    if (peek().type === "COLON") {
+      advance();
+      body = parseIndentBlock('"while" loop', kw.indent, kw);
+    } else {
+      skipNewlines();
+      if (peek().type === "LBRACE") {
+        body = parseBraceBlock('"while" loop', kw);
+      } else if (hadParen && peek().type !== "KEYWORD") {
+        body = [parseStatement()];
+      } else if (hadParen && peek().type === "KEYWORD" && peek().value !== "end") {
+        body = [parseStatement()];
+      } else {
+        body = parseEndBlock('"while" loop', kw);
+      }
+    }
     return { kind: "While", condition, body, line: kw.line, column: kw.column };
   };
   const parseDoWhile = () => {
     const kw = advance();
+    skipNewlines();
     if (peek().type !== "LBRACE") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        'Expected "{" after "do".',
-        "Example: do { count++ } while (count < 3)"
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "{" after "do".', "Example: do { count++ } while (count < 3);");
     }
     const body = parseBraceBlock('"do" loop', kw);
     skipNewlines();
     if (peek().type !== "KEYWORD" || peek().value !== "while") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        'Expected "while" after the closing "}" of a "do" loop.',
-        "Example: do { count++ } while (count < 3)"
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "while" after the closing "}" of a "do" loop.', "Example: do { count++ } while (count < 3);");
     }
     advance();
     const condition = parseExpression();
@@ -1248,131 +2377,133 @@ function parse(tokens, source) {
     if (tok.type === "INC_DEC" && peek(1).type === "IDENTIFIER") {
       const opTok = advance();
       const id = advance();
-      return {
-        kind: "Update",
-        name: id.value,
-        op: opTok.value,
-        line: opTok.line,
-        column: opTok.column
-      };
+      return { kind: "Update", name: id.value, op: opTok.value, line: opTok.line, column: opTok.column };
     }
-    if (tok.type === "KEYWORD" && tok.value === "let") return parseLet(false, true, void 0);
-    if (tok.type === "KEYWORD" && TYPE_ANNOTATIONS.has(tok.value)) {
-      const typeTok = advance();
-      return parseLet(false, true, typeTok.value, true);
+    if (tok.type === "KEYWORD" && tok.value === "let") return parseLet(false, true);
+    if (isTypeStartToken(tok)) {
+      const saved = pos;
+      const decl = parseTypedDeclarationOrFunction(true);
+      if (decl) return decl;
+      pos = saved;
     }
     if (tok.type === "IDENTIFIER") {
       const next = peek(1);
       if (next.type === "INC_DEC") {
         const id = advance();
         const opTok = advance();
-        return {
-          kind: "Update",
-          name: id.value,
-          op: opTok.value,
-          line: id.line,
-          column: id.column
-        };
+        return { kind: "Update", name: id.value, op: opTok.value, line: id.line, column: id.column };
       }
       if (next.type === "ASSIGN" || next.type === "COMPOUND_ASSIGN") {
         const id = advance();
         const opTok = advance();
         const value = parseExpression();
-        return {
-          kind: "Assign",
-          name: id.value,
-          op: opTok.value,
-          value,
-          line: id.line,
-          column: id.column
-        };
+        return { kind: "Assign", name: id.value, op: opTok.value, value, line: id.line, column: id.column };
       }
     }
-    throw makeError(
-      lines,
-      "Syntax",
-      tok.line,
-      tok.column,
-      `Invalid statement inside "for" header near "${tok.value}".`,
-      "Example: for (let i = 0; i < 5; i++) or for (let item : arr)"
-    );
+    throw makeError(lines, "Syntax", tok.line, tok.column, `Invalid statement inside "for" header near "${tok.value}".`, "Example: for (int i = 0; i < 5; i++) or for (auto x : vec)");
   };
   const parseFor = () => {
     const kw = advance();
     const hasParen = peek().type === "LPAREN";
     if (hasParen) advance();
-    const look0 = peek(0);
-    const look1 = peek(1);
-    const look2 = peek(2);
-    const isRangeWithDecl = look0.type === "KEYWORD" && (look0.value === "let" || look0.value === "const" || TYPE_ANNOTATIONS.has(look0.value)) && look1.type === "IDENTIFIER" && look2.type === "COLON";
-    const isRangeBare = look0.type === "IDENTIFIER" && look1.type === "COLON";
-    if (isRangeWithDecl || isRangeBare) {
-      if (isRangeWithDecl) advance();
-      const itemTok = advance();
+    const isInOrColon = (t) => t.type === "COLON" || t.type === "KEYWORD" && t.value === "in";
+    const savedPos = pos;
+    let rangeMatch = null;
+    if (peek().type === "KEYWORD" && peek().value === "let" && peek(1).type === "IDENTIFIER" && isInOrColon(peek(2))) {
       advance();
+      rangeMatch = { itemName: advance().value };
+      advance();
+    } else if (peek().type === "IDENTIFIER" && peek(1).type === "COMMA" && peek(2).type === "IDENTIFIER" && peek(3).type === "KEYWORD" && peek(3).value === "in") {
+      const first = advance().value;
+      advance();
+      const second = advance().value;
+      advance();
+      rangeMatch = { itemName: first, destructured: [first, second] };
+    } else if (peek().type === "IDENTIFIER" && isInOrColon(peek(1))) {
+      rangeMatch = { itemName: advance().value };
+      advance();
+    } else if (isTypeStartToken(peek())) {
+      const t = tryReadCppType();
+      if (t) {
+        if (peek().type === "LBRACKET") {
+          advance();
+          const names = [];
+          while (!isAtEnd() && peek().type !== "RBRACKET") {
+            if (peek().type === "IDENTIFIER") names.push(advance().value);
+            if (peek().type === "COMMA") advance();
+            else break;
+          }
+          if (peek().type === "RBRACKET") advance();
+          if (isInOrColon(peek())) {
+            advance();
+            rangeMatch = { itemName: names[0] ?? "_item", destructured: names };
+          }
+        } else if (peek().type === "IDENTIFIER" && isInOrColon(peek(1))) {
+          rangeMatch = { itemName: advance().value };
+          advance();
+        }
+      }
+    }
+    if (rangeMatch) {
       const iterable = parseExpression();
       if (hasParen) {
         if (peek().type !== "RPAREN") {
-          throw makeError(lines, "Syntax", peek().line, peek().column, 'Missing closing ")" in range-based "for" loop.', "Example: for (let item : items) { say item }");
+          throw makeError(lines, "Syntax", peek().line, peek().column, 'Missing closing ")" in "for" loop.', "Example: for (int i in range(1, 5)) { print(i); }");
         }
         advance();
       }
-      const body2 = peek().type === "LBRACE" ? parseBraceBlock('"for" loop', kw) : parseEndBlock('"for" loop', kw);
-      return { kind: "ForRange", itemName: itemTok.value, iterable, body: body2, line: kw.line, column: kw.column };
+      let body2;
+      if (peek().type === "COLON") {
+        advance();
+        body2 = parseIndentBlock('"for" loop', kw.indent, kw);
+      } else {
+        skipNewlines();
+        body2 = peek().type === "LBRACE" ? parseBraceBlock('"for" loop', kw) : hasParen ? [parseStatement()] : parseEndBlock('"for" loop', kw);
+      }
+      return {
+        kind: "ForRange",
+        itemName: rangeMatch.itemName,
+        destructured: rangeMatch.destructured,
+        iterable,
+        body: body2,
+        line: kw.line,
+        column: kw.column
+      };
     }
+    pos = savedPos;
     const init = parseForClauseStmt();
     if (peek().type !== "SEMICOLON") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        'Expected ";" after the first part of the "for" loop.',
-        "Example: for (let i = 0; i < 5; i++)"
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected ";" after the first part of the "for" loop.', "Example: for (int i = 0; i < 5; i++) or for i in range(5):");
     }
     advance();
     const condition = peek().type === "SEMICOLON" ? null : parseExpression();
     if (peek().type !== "SEMICOLON") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        'Expected ";" after the condition in the "for" loop.',
-        "Example: for (let i = 0; i < 5; i++)"
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected ";" after the condition in the "for" loop.', "Example: for (int i = 0; i < 5; i++)");
     }
     advance();
     const update = parseForClauseStmt();
     if (hasParen) {
       if (peek().type !== "RPAREN") {
-        throw makeError(
-          lines,
-          "Syntax",
-          peek().line,
-          peek().column,
-          'Missing closing ")" in "for" loop header.',
-          "Example: for (let i = 0; i < 5; i++)"
-        );
+        throw makeError(lines, "Syntax", peek().line, peek().column, 'Missing closing ")" in "for" loop header.', "Example: for (int i = 0; i < 5; i++)");
       }
       advance();
     }
-    const body = peek().type === "LBRACE" ? parseBraceBlock('"for" loop', kw) : parseEndBlock('"for" loop', kw);
+    let body;
+    if (peek().type === "COLON") {
+      advance();
+      body = parseIndentBlock('"for" loop', kw.indent, kw);
+    } else {
+      skipNewlines();
+      body = peek().type === "LBRACE" ? parseBraceBlock('"for" loop', kw) : hasParen ? [parseStatement()] : parseEndBlock('"for" loop', kw);
+    }
     return { kind: "For", init, condition, update, body, line: kw.line, column: kw.column };
   };
   const parseSwitch = () => {
     const kw = advance();
     const discriminant = parseExpression();
+    skipNewlines();
     if (peek().type !== "LBRACE") {
-      throw makeError(
-        lines,
-        "Syntax",
-        peek().line,
-        peek().column,
-        'Expected "{" after switch expression.',
-        'Example: switch (x) { case 1: say "One"; break; default: say "Other" }'
-      );
+      throw makeError(lines, "Syntax", peek().line, peek().column, 'Expected "{" after switch expression.', 'Example: switch (x) { case 1: say "One"; break; default: say "Other" }');
     }
     advance();
     const cases = [];
@@ -1394,14 +2525,7 @@ function parse(tokens, source) {
         }
         advance();
       } else {
-        throw makeError(
-          lines,
-          "Syntax",
-          tok.line,
-          tok.column,
-          `Expected "case" or "default" inside switch block, found "${tok.value}".`,
-          "Start each branch with case <value>: or default:"
-        );
+        throw makeError(lines, "Syntax", tok.line, tok.column, `Expected "case" or "default" inside switch block, found "${tok.value}".`, "Start each branch with case <value>: or default:");
       }
       const body = [];
       skipSeparators();
@@ -1421,60 +2545,55 @@ function parse(tokens, source) {
   const parseIf = () => {
     const kw = advance();
     if (peek().type === "NEWLINE" || peek().type === "EOF") {
-      throw makeError(
-        lines,
-        "Syntax",
-        kw.line,
-        kw.column,
-        'Incomplete "if" statement \u2014 missing condition.',
-        "Example: if score > 10 then"
-      );
+      throw makeError(lines, "Syntax", kw.line, kw.column, `Incomplete "${kw.value}" statement \u2014 missing condition.`, `Example: if (score > 10) { print("Win") } or if score > 10:`);
     }
+    const hadParen = peek().type === "LPAREN";
     const condition = parseExpression();
     const thenTok = peek();
     if (thenTok.type === "ASSIGN") {
-      throw makeError(
-        lines,
-        "Syntax",
-        thenTok.line,
-        thenTok.column,
-        'Use "==" to compare two values in an "if" condition.',
-        'Single "=" is only for assignments. Example: if score == 10 then'
-      );
+      throw makeError(lines, "Syntax", thenTok.line, thenTok.column, 'Use "==" to compare two values in an "if" condition.', 'Single "=" is only for assignments. Example: if score == 10:');
+    }
+    const parseElseOrElif = () => {
+      skipNewlines();
+      if (peek().type === "KEYWORD" && peek().value === "elif") {
+        return [parseIf()];
+      }
+      if (peek().type === "KEYWORD" && peek().value === "else") {
+        const elseTok = advance();
+        if (peek().type === "COLON") {
+          advance();
+          return parseIndentBlock('"else"', kw.indent, elseTok);
+        }
+        skipNewlines();
+        if (peek().type === "KEYWORD" && peek().value === "if") {
+          return [parseIf()];
+        }
+        if (peek().type === "LBRACE") {
+          return parseBraceBlock('"else"', kw);
+        }
+        return [parseStatement()];
+      }
+      return null;
+    };
+    if (thenTok.type === "COLON") {
+      advance();
+      const consequent2 = parseIndentBlock(`"${kw.value}"`, kw.indent, kw);
+      const alternate2 = parseElseOrElif();
+      return { kind: "If", condition, consequent: consequent2, alternate: alternate2, line: kw.line, column: kw.column };
     }
     if (thenTok.type === "LBRACE" || thenTok.type === "KEYWORD" && thenTok.value === "then" && peek(1).type === "LBRACE") {
       if (thenTok.type === "KEYWORD") advance();
-      const consequent2 = parseBraceBlock('"if"', kw);
-      let alternate2 = null;
-      skipNewlines();
-      if (peek().type === "KEYWORD" && peek().value === "else") {
-        advance();
-        if (peek().type === "KEYWORD" && peek().value === "if") {
-          alternate2 = [parseIf()];
-        } else if (peek().type === "LBRACE") {
-          alternate2 = parseBraceBlock('"else"', kw);
-        } else {
-          throw makeError(
-            lines,
-            "Syntax",
-            peek().line,
-            peek().column,
-            'Expected "{" or "if" after "else".',
-            "Match brace style: else { ... } or else if (cond) { ... }"
-          );
-        }
-      }
+      const consequent2 = parseBraceBlock(`"${kw.value}"`, kw);
+      const alternate2 = parseElseOrElif();
+      return { kind: "If", condition, consequent: consequent2, alternate: alternate2, line: kw.line, column: kw.column };
+    }
+    if (hadParen && (thenTok.type !== "KEYWORD" || thenTok.value !== "then")) {
+      const consequent2 = [parseStatement()];
+      const alternate2 = parseElseOrElif();
       return { kind: "If", condition, consequent: consequent2, alternate: alternate2, line: kw.line, column: kw.column };
     }
     if (thenTok.type !== "KEYWORD" || thenTok.value !== "then") {
-      throw makeError(
-        lines,
-        "Syntax",
-        thenTok.line,
-        thenTok.column,
-        'Missing "then" (or "{") after your "if" condition.',
-        "Write: if score > 10 then ... end   or   if (score > 10) { ... }"
-      );
+      throw makeError(lines, "Syntax", thenTok.line, thenTok.column, 'Missing ":" or "{" (or "then") after your condition.', "Write: if score > 10: ...   or   if (score > 10) { ... }");
     }
     advance();
     const consequent = [];
@@ -1483,14 +2602,7 @@ function parse(tokens, source) {
     skipSeparators();
     while (true) {
       if (isAtEnd()) {
-        throw makeError(
-          lines,
-          "Syntax",
-          kw.line,
-          kw.column,
-          `The "if" statement starting on line ${kw.line} is missing its closing "end".`,
-          'Add "end" on a new line after the "if" (or "else") commands.'
-        );
+        throw makeError(lines, "Syntax", kw.line, kw.column, `The "if" statement starting on line ${kw.line} is missing its closing "end".`, 'Add "end" on a new line after the "if" (or "else") commands.');
       }
       const nextTok = peek();
       if (nextTok.type === "KEYWORD" && nextTok.value === "end") {
@@ -1498,16 +2610,13 @@ function parse(tokens, source) {
         expectEndOfLine('"end"');
         break;
       }
+      if (!inElse && nextTok.type === "KEYWORD" && nextTok.value === "elif") {
+        alternate = [parseIf()];
+        break;
+      }
       if (nextTok.type === "KEYWORD" && nextTok.value === "else") {
         if (inElse) {
-          throw makeError(
-            lines,
-            "Syntax",
-            nextTok.line,
-            nextTok.column,
-            'This "if" statement already has an "else" block.',
-            'Remove the duplicate "else" or use "else if".'
-          );
+          throw makeError(lines, "Syntax", nextTok.line, nextTok.column, 'This "if" statement already has an "else" block.', 'Remove the duplicate "else" or use "else if" / "elif".');
         }
         advance();
         if (peek().type === "KEYWORD" && peek().value === "if") {
@@ -1520,11 +2629,8 @@ function parse(tokens, source) {
         continue;
       }
       const stmt = parseStatement();
-      if (inElse && alternate) {
-        alternate.push(stmt);
-      } else {
-        consequent.push(stmt);
-      }
+      if (inElse && alternate) alternate.push(stmt);
+      else consequent.push(stmt);
       skipSeparators();
     }
     return { kind: "If", condition, consequent, alternate, line: kw.line, column: kw.column };
@@ -1536,14 +2642,7 @@ function parse(tokens, source) {
       const qTok = advance();
       const consequent = parseTernary();
       if (peek().type !== "COLON") {
-        throw makeError(
-          lines,
-          "Syntax",
-          qTok.line,
-          qTok.column,
-          'Ternary "? :" expression is missing its ":".',
-          'Example: score >= 50 ? "Pass" : "Fail"'
-        );
+        throw makeError(lines, "Syntax", qTok.line, qTok.column, 'Ternary "? :" expression is missing its ":".', 'Example: score >= 50 ? "Pass" : "Fail"');
       }
       advance();
       const alternate = parseTernary();
@@ -1561,42 +2660,92 @@ function parse(tokens, source) {
     return left;
   };
   const parseAnd = () => {
-    let left = parseComparison();
+    let left = parseBitOr();
     while (peek().type === "LOGICAL" && peek().value === "&&") {
       const opTok = advance();
-      const right = parseComparison();
+      const right = parseBitOr();
       left = { kind: "Binary", op: "&&", left, right, line: opTok.line, column: opTok.column };
     }
     return left;
   };
+  const parseBitOr = () => {
+    let left = parseBitXor();
+    while (peek().type === "BITWISE" && peek().value === "|") {
+      const opTok = advance();
+      const right = parseBitXor();
+      left = { kind: "Binary", op: "|", left, right, line: opTok.line, column: opTok.column };
+    }
+    return left;
+  };
+  const parseBitXor = () => {
+    let left = parseBitAnd();
+    while (peek().type === "BITWISE" && peek().value === "^") {
+      const opTok = advance();
+      const right = parseBitAnd();
+      left = { kind: "Binary", op: "^", left, right, line: opTok.line, column: opTok.column };
+    }
+    return left;
+  };
+  const parseBitAnd = () => {
+    let left = parseComparison();
+    while (peek().type === "BITWISE" && peek().value === "&") {
+      const opTok = advance();
+      const right = parseComparison();
+      left = { kind: "Binary", op: "&", left, right, line: opTok.line, column: opTok.column };
+    }
+    return left;
+  };
   const parseComparison = () => {
-    let left = parseAdditive();
+    let left = parseShift();
     while (true) {
       const tok = peek();
       if (tok.type === "ASSIGN") {
-        throw makeError(
-          lines,
-          "Syntax",
-          tok.line,
-          tok.column,
-          'Use "==" to compare values instead of a single "=".',
-          'Single "=" is for assignments. Example: if score == 10 then'
-        );
+        throw makeError(lines, "Syntax", tok.line, tok.column, 'Use "==" to compare values instead of a single "=".', 'Single "=" is for assignments. Example: if score == 10:');
+      }
+      if (tok.type === "KEYWORD" && tok.value === "in") {
+        advance();
+        const right2 = parseShift();
+        left = { kind: "Binary", op: "in", left, right: right2, line: tok.line, column: tok.column };
+        continue;
+      }
+      if (tok.type === "LOGICAL" && tok.value === "!" && peek(1).type === "KEYWORD" && peek(1).value === "in") {
+        advance();
+        advance();
+        const right2 = parseShift();
+        left = {
+          kind: "Unary",
+          op: "!",
+          operand: { kind: "Binary", op: "in", left, right: right2, line: tok.line, column: tok.column },
+          line: tok.line,
+          column: tok.column
+        };
+        continue;
       }
       if (tok.type !== "COMPARE") break;
       const op = advance().value;
       if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().value === "then") {
-        throw makeError(
-          lines,
-          "Syntax",
-          tok.line,
-          tok.column,
-          `Missing value after "${op}".`,
-          `Add a number, string, or variable on the right side of "${op}".`
-        );
+        throw makeError(lines, "Syntax", tok.line, tok.column, `Missing value after "${op}".`, `Add a number, string, or variable on the right side of "${op}".`);
       }
-      const right = parseAdditive();
+      const right = parseShift();
       left = { kind: "Binary", op, left, right, line: tok.line, column: tok.column };
+    }
+    return left;
+  };
+  const parseShift = () => {
+    let left = parseAdditive();
+    while (true) {
+      const tok = peek();
+      if (!insideCout && tok.type === "STREAM_OUT") {
+        advance();
+        const right = parseAdditive();
+        left = { kind: "Binary", op: "<<", left, right, line: tok.line, column: tok.column };
+      } else if (!insideCin && tok.type === "STREAM_IN") {
+        advance();
+        const right = parseAdditive();
+        left = { kind: "Binary", op: ">>", left, right, line: tok.line, column: tok.column };
+      } else {
+        break;
+      }
     }
     return left;
   };
@@ -1605,24 +2754,10 @@ function parse(tokens, source) {
     while (peek().type === "OPERATOR" && (peek().value === "+" || peek().value === "-")) {
       const opTok = advance();
       if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().value === "then" || peek().value === "times") {
-        throw makeError(
-          lines,
-          "Syntax",
-          opTok.line,
-          opTok.column,
-          `Missing value after "${opTok.value}".`,
-          `Provide a value on the right side of "${opTok.value}", like 1 + 2.`
-        );
+        throw makeError(lines, "Syntax", opTok.line, opTok.column, `Missing value after "${opTok.value}".`, `Provide a value on the right side of "${opTok.value}", like 1 + 2.`);
       }
       const right = parseMultiplicative();
-      left = {
-        kind: "Binary",
-        op: opTok.value,
-        left,
-        right,
-        line: opTok.line,
-        column: opTok.column
-      };
+      left = { kind: "Binary", op: opTok.value, left, right, line: opTok.line, column: opTok.column };
     }
     return left;
   };
@@ -1631,81 +2766,118 @@ function parse(tokens, source) {
     while (peek().type === "OPERATOR" && (peek().value === "*" || peek().value === "/" || peek().value === "%")) {
       const opTok = advance();
       if (peek().type === "NEWLINE" || peek().type === "EOF" || peek().value === "then" || peek().value === "times") {
-        throw makeError(
-          lines,
-          "Syntax",
-          opTok.line,
-          opTok.column,
-          `Missing value after "${opTok.value}".`,
-          `Provide a number on the right side of "${opTok.value}", like 4 * 2.`
-        );
+        throw makeError(lines, "Syntax", opTok.line, opTok.column, `Missing value after "${opTok.value}".`, `Provide a number on the right side of "${opTok.value}", like 4 * 2.`);
       }
       const right = parseUnary();
-      left = {
-        kind: "Binary",
-        op: opTok.value,
-        left,
-        right,
-        line: opTok.line,
-        column: opTok.column
-      };
+      left = { kind: "Binary", op: opTok.value, left, right, line: opTok.line, column: opTok.column };
     }
     return left;
   };
   const parseUnary = () => {
-    if (peek().type === "OPERATOR" && (peek().value === "-" || peek().value === "+")) {
+    const tok = peek();
+    if (tok.type === "OPERATOR" && (tok.value === "-" || tok.value === "+")) {
       const opTok = advance();
-      return {
-        kind: "Unary",
-        op: opTok.value,
-        operand: parseUnary(),
-        line: opTok.line,
-        column: opTok.column
-      };
+      return { kind: "Unary", op: opTok.value, operand: parseUnary(), line: opTok.line, column: opTok.column };
     }
-    if (peek().type === "LOGICAL" && peek().value === "!") {
+    if (tok.type === "LOGICAL" && tok.value === "!") {
       const opTok = advance();
-      return {
-        kind: "Unary",
-        op: "!",
-        operand: parseUnary(),
-        line: opTok.line,
-        column: opTok.column
-      };
+      return { kind: "Unary", op: "!", operand: parseUnary(), line: opTok.line, column: opTok.column };
+    }
+    if (tok.type === "BITWISE" && tok.value === "~") {
+      const opTok = advance();
+      return { kind: "Unary", op: "~", operand: parseUnary(), line: opTok.line, column: opTok.column };
+    }
+    if (tok.type === "INC_DEC") {
+      const opTok = advance();
+      const target = parsePostfix();
+      return { kind: "UpdateExpr", target, op: opTok.value, prefix: true, line: opTok.line, column: opTok.column };
+    }
+    if (tok.type === "OPERATOR" && tok.value === "*") {
+      advance();
+      return parseUnary();
+    }
+    if (tok.type === "BITWISE" && tok.value === "&") {
+      advance();
+      return parseUnary();
+    }
+    if (tok.type === "LPAREN" && peek(1).type === "KEYWORD" && STRICT_TYPE_ANNOTATIONS.has(peek(1).value) && peek(2).type === "RPAREN") {
+      advance();
+      const typeName = advance().value;
+      advance();
+      return { kind: "Cast", targetType: typeName, operand: parseUnary(), line: tok.line, column: tok.column };
     }
     return parsePostfix();
   };
   const parseArgs = (ownerName, openTok) => {
     const args = [];
-    if (peek().type !== "RPAREN") {
-      while (true) {
-        args.push(parseExpression());
+    const prevCout = insideCout;
+    const prevCin = insideCin;
+    insideCout = false;
+    insideCin = false;
+    try {
+      skipNewlines();
+      if (peek().type !== "RPAREN") {
+        while (!isAtEnd()) {
+          skipNewlines();
+          args.push(parseExpression());
+          skipNewlines();
+          if (peek().type === "COMMA") {
+            advance();
+            continue;
+          }
+          break;
+        }
+      }
+      if (peek().type !== "RPAREN") {
+        throw makeError(lines, "Syntax", openTok.line, openTok.column, `Missing closing ")" in call to "${ownerName}".`, `Separate arguments with commas: ${ownerName}(a, b)`);
+      }
+      advance();
+    } finally {
+      insideCout = prevCout;
+      insideCin = prevCin;
+    }
+    return args;
+  };
+  const parseBraceInit = () => {
+    const open = advance();
+    const elements = [];
+    skipNewlines();
+    if (peek().type !== "RBRACE") {
+      while (!isAtEnd()) {
+        skipNewlines();
+        elements.push(parseExpression());
+        skipNewlines();
         if (peek().type === "COMMA") {
           advance();
+          skipNewlines();
+          if (peek().type === "RBRACE") break;
           continue;
         }
         break;
       }
     }
-    if (peek().type !== "RPAREN") {
-      throw makeError(
-        lines,
-        "Syntax",
-        openTok.line,
-        openTok.column,
-        `Missing closing ")" in call to "${ownerName}".`,
-        `Separate arguments with commas: ${ownerName}(a, b)`
-      );
+    if (peek().type !== "RBRACE") {
+      throw makeError(lines, "Syntax", open.line, open.column, 'Missing closing "}" in initializer list.', "Example: vector<int> v = {1, 2, 3};");
     }
     advance();
-    return args;
+    return { kind: "BraceList", elements, line: open.line, column: open.column };
   };
   const parsePostfix = () => {
     let expr = parsePrimary();
     while (true) {
       if (peek().type === "LBRACKET") {
         const br = advance();
-        const index = parseExpression();
+        const prevCout = insideCout;
+        const prevCin = insideCin;
+        insideCout = false;
+        insideCin = false;
+        let index;
+        try {
+          index = parseExpression();
+        } finally {
+          insideCout = prevCout;
+          insideCin = prevCin;
+        }
         if (peek().type !== "RBRACKET") {
           throw makeError(lines, "Syntax", br.line, br.column, 'This "[" is missing its closing "]".', "Example: nums[0]");
         }
@@ -1713,32 +2885,55 @@ function parse(tokens, source) {
         expr = { kind: "Index", target: expr, index, line: br.line, column: br.column };
         continue;
       }
-      if (peek().type === "DOT") {
-        const dot = advance();
+      if (peek().type === "DOT" || peek().type === "ARROW") {
+        const sep = advance();
         const propTok = peek();
-        if (propTok.type !== "IDENTIFIER") {
-          throw makeError(lines, "Syntax", dot.line, dot.column, 'Expected a field or method name after ".".', "Example: point.x or point.sum()");
+        if (propTok.type !== "IDENTIFIER" && propTok.type !== "KEYWORD") {
+          throw makeError(lines, "Syntax", sep.line, sep.column, `Expected a field or method name after "${sep.value}".`, "Example: point.x or this->move()");
         }
         advance();
         if (peek().type === "LPAREN") {
           const openTok = advance();
           const args = parseArgs(propTok.value, openTok);
-          expr = {
-            kind: "MethodCall",
-            target: expr,
-            method: propTok.value,
-            args,
-            line: propTok.line,
-            column: propTok.column
-          };
+          expr = { kind: "MethodCall", target: expr, method: propTok.value, args, line: propTok.line, column: propTok.column };
         } else {
           expr = { kind: "Member", target: expr, property: propTok.value, line: propTok.line, column: propTok.column };
         }
         continue;
       }
+      if (peek().type === "INC_DEC" && (expr.kind === "Variable" || expr.kind === "Member" || expr.kind === "Index")) {
+        const opTok = advance();
+        expr = { kind: "UpdateExpr", target: expr, op: opTok.value, prefix: false, line: opTok.line, column: opTok.column };
+        continue;
+      }
       break;
     }
     return expr;
+  };
+  const looksLikeLambda = () => {
+    if (peek().type !== "LBRACKET") return false;
+    let scan = pos + 1;
+    let bracketDepth = 1;
+    while (scan < tokens.length && bracketDepth > 0) {
+      if (tokens[scan].type === "LBRACKET") bracketDepth += 1;
+      else if (tokens[scan].type === "RBRACKET") bracketDepth -= 1;
+      scan += 1;
+    }
+    if (bracketDepth !== 0) return false;
+    if (tokens[scan]?.type === "LBRACE") return true;
+    if (tokens[scan]?.type !== "LPAREN") return false;
+    let parenDepth = 1;
+    scan += 1;
+    while (scan < tokens.length && parenDepth > 0) {
+      if (tokens[scan].type === "LPAREN") parenDepth += 1;
+      else if (tokens[scan].type === "RPAREN") parenDepth -= 1;
+      scan += 1;
+    }
+    if (parenDepth !== 0) return false;
+    const after = tokens[scan];
+    return Boolean(
+      after && (after.type === "LBRACE" || after.type === "ARROW" || after.type === "KEYWORD" && (after.value === "mutable" || after.value === "const"))
+    );
   };
   const parsePrimary = () => {
     const tok = peek();
@@ -1754,16 +2949,93 @@ function parse(tokens, source) {
       advance();
       return { kind: "BoolLiteral", value: tok.value === "true", line: tok.line, column: tok.column };
     }
+    if (tok.type === "KEYWORD" && (tok.value === "nullptr" || tok.value === "NULL")) {
+      advance();
+      return { kind: "NullLiteral", line: tok.line, column: tok.column };
+    }
     if (tok.type === "KEYWORD" && tok.value === "this") {
       advance();
       return { kind: "This", line: tok.line, column: tok.column };
     }
+    if (tok.type === "KEYWORD" && (tok.value === "cin" || tok.value === "cout" || tok.value === "cerr" || tok.value === "clog")) {
+      advance();
+      return { kind: "Variable", name: tok.value, line: tok.line, column: tok.column };
+    }
+    if (tok.type === "KEYWORD" && tok.value === "new") {
+      advance();
+      const clsTok = peek();
+      if (clsTok.type !== "IDENTIFIER") {
+        throw makeError(lines, "Syntax", clsTok.line, clsTok.column, 'Expected a class or struct name after "new".', "Example: auto p = new Point(3, 4);");
+      }
+      advance();
+      let args = [];
+      if (peek().type === "LPAREN") {
+        const open = advance();
+        args = parseArgs(clsTok.value, open);
+      }
+      return { kind: "NewExpr", className: clsTok.value, args, line: tok.line, column: tok.column };
+    }
+    if (tok.type === "KEYWORD" && tok.value === "sizeof") {
+      advance();
+      if (peek().type === "LPAREN") {
+        advance();
+        const inner = peek();
+        if (inner.type === "KEYWORD" && CPP_BASE_TYPES.has(inner.value)) {
+          const typeName = advance().value;
+          if (peek().type === "RPAREN") advance();
+          return { kind: "Sizeof", typeName, line: tok.line, column: tok.column };
+        }
+        const operand = parseExpression();
+        if (peek().type === "RPAREN") advance();
+        return { kind: "Sizeof", operand, line: tok.line, column: tok.column };
+      }
+      return { kind: "Sizeof", operand: parseUnary(), line: tok.line, column: tok.column };
+    }
+    if (tok.type === "KEYWORD" && (tok.value === "static_cast" || tok.value === "dynamic_cast" || tok.value === "const_cast" || tok.value === "reinterpret_cast")) {
+      advance();
+      let targetType = "auto";
+      if (peek().type === "COMPARE" && peek().value === "<") {
+        advance();
+        const t = tryReadCppType();
+        targetType = t ? t.baseType : "auto";
+        if (peek().type === "COMPARE" && peek().value === ">") advance();
+      }
+      if (peek().type !== "LPAREN") {
+        throw makeError(lines, "Syntax", peek().line, peek().column, `Expected "(" after ${tok.value}<${targetType}>.`, `Example: ${tok.value}<int>(3.7)`);
+      }
+      const open = advance();
+      const args = parseArgs(tok.value, open);
+      return { kind: "Cast", targetType, operand: args[0] ?? { kind: "NumberLiteral", value: 0, line: tok.line, column: tok.column }, line: tok.line, column: tok.column };
+    }
+    if (tok.type === "KEYWORD" && tok.value === "swap" && peek(1).type === "LPAREN") {
+      advance();
+      const open = advance();
+      const args = parseArgs("swap", open);
+      return { kind: "Call", callee: "swap", args, line: tok.line, column: tok.column };
+    }
+    if (tok.type === "LBRACE") {
+      return parseBraceInit();
+    }
     if (tok.type === "LBRACKET") {
+      if (looksLikeLambda()) {
+        advance();
+        while (!isAtEnd() && peek().type !== "RBRACKET") advance();
+        if (peek().type === "RBRACKET") advance();
+        const params = peek().type === "LPAREN" ? parseParams("lambda") : [];
+        if (peek().type === "KEYWORD" && peek().value === "mutable") advance();
+        if (peek().type === "ARROW") {
+          advance();
+          tryReadCppType();
+        }
+        skipNewlines();
+        const body = parseBraceBlock("lambda", tok);
+        return { kind: "Lambda", params, body, line: tok.line, column: tok.column };
+      }
       advance();
       const elements = [];
       skipNewlines();
       if (peek().type !== "RBRACKET") {
-        while (true) {
+        while (!isAtEnd()) {
           skipNewlines();
           elements.push(parseExpression());
           skipNewlines();
@@ -1782,8 +3054,41 @@ function parse(tokens, source) {
       advance();
       return { kind: "ArrayLiteral", elements, line: tok.line, column: tok.column };
     }
+    if (tok.type === "KEYWORD" && STRICT_TYPE_ANNOTATIONS.has(tok.value) && peek(1).type === "LPAREN") {
+      advance();
+      const open = advance();
+      const args = parseArgs(tok.value, open);
+      return {
+        kind: "Cast",
+        targetType: tok.value,
+        operand: args[0] ?? { kind: "NumberLiteral", value: 0, line: tok.line, column: tok.column },
+        line: tok.line,
+        column: tok.column
+      };
+    }
     if (tok.type === "IDENTIFIER") {
       advance();
+      if (peek().type === "DOUBLE_COLON") {
+        let ns = tok.value;
+        advance();
+        let nextTok = peek();
+        if (ns === "std" && (nextTok.value === "string" || nextTok.value === "ios") && peek(1).type === "DOUBLE_COLON") {
+          ns = nextTok.value;
+          advance();
+          advance();
+          nextTok = peek();
+        }
+        if (nextTok.type !== "IDENTIFIER" && nextTok.type !== "KEYWORD") {
+          throw makeError(lines, "Syntax", nextTok.line, nextTok.column, `Expected a name after "${ns}::".`, `Example: ${ns}::value`);
+        }
+        advance();
+        if (peek().type === "LPAREN") {
+          const open = advance();
+          const args = parseArgs(`${ns}::${nextTok.value}`, open);
+          return { kind: "Call", callee: nextTok.value, namespace: ns, args, line: tok.line, column: tok.column };
+        }
+        return { kind: "ScopedName", namespace: ns, name: nextTok.value, line: tok.line, column: tok.column };
+      }
       if (peek().type === "LPAREN") {
         const openTok = advance();
         const args = parseArgs(tok.value, openTok);
@@ -1793,15 +3098,24 @@ function parse(tokens, source) {
     }
     if (tok.type === "LPAREN") {
       advance();
-      if (peek().type === "RPAREN") {
-        throw makeError(lines, "Syntax", tok.line, tok.column, 'Empty parentheses "()" are not valid.', "Put an expression inside the parentheses, like (2 + 3) * 4.");
+      const prevCout = insideCout;
+      const prevCin = insideCin;
+      insideCout = false;
+      insideCin = false;
+      try {
+        if (peek().type === "RPAREN") {
+          throw makeError(lines, "Syntax", tok.line, tok.column, 'Empty parentheses "()" are not valid.', "Put an expression inside the parentheses, like (2 + 3) * 4.");
+        }
+        const inner = parseExpression();
+        if (peek().type !== "RPAREN") {
+          throw makeError(lines, "Syntax", tok.line, tok.column, 'This "(" is missing its closing ")".', 'Add a matching ")" to finish the grouped expression.');
+        }
+        advance();
+        return inner;
+      } finally {
+        insideCout = prevCout;
+        insideCin = prevCin;
       }
-      const inner = parseExpression();
-      if (peek().type !== "RPAREN") {
-        throw makeError(lines, "Syntax", tok.line, tok.column, 'This "(" is missing its closing ")".', 'Add a matching ")" to finish the grouped expression.');
-      }
-      advance();
-      return inner;
     }
     throw makeError(
       lines,
@@ -1809,7 +3123,7 @@ function parse(tokens, source) {
       tok.line,
       tok.column,
       `Expected a value, but found "${tok.value || "end of line"}".`,
-      "A value can be a number, text, true/false, [array], variable, or function call."
+      "A value can be a number, text, true/false, nullptr, [array], variable, lambda, or function call."
     );
   };
   return parseProgram();
@@ -1823,16 +3137,30 @@ var BreakSignal = class {
 };
 var ContinueSignal = class {
 };
+var ExitSignal = class {
+};
+var ThrowSignal = class {
+  constructor(value) {
+    this.value = value;
+  }
+};
 function runMyLang(source) {
   const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
   const normalized = source.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
   const output = [];
   const globalScope = /* @__PURE__ */ new Map();
+  let mainScope = null;
   const scopes = [globalScope];
   const functions = /* @__PURE__ */ new Map();
   const structs = /* @__PURE__ */ new Map();
+  const namespaces = /* @__PURE__ */ new Map();
+  const usedNamespaces = [];
   const thisStack = [];
+  const containerKinds = /* @__PURE__ */ new WeakMap();
+  let inputQueue = [];
+  let rng = createSeededRng(Date.now() & 65535);
+  let lastThrownValue = null;
   let statementsExecuted = 0;
   let totalIterations = 0;
   let callDepth = 0;
@@ -1851,20 +3179,120 @@ function runMyLang(source) {
     for (const s of scopes) {
       for (const k of s.keys()) names.add(k);
     }
+    for (const ns of usedNamespaces) {
+      const nsObj = namespaces.get(ns);
+      if (nsObj) for (const k of nsObj.fields.keys()) names.add(k);
+    }
     return names;
   };
   const currentScope = () => scopes[scopes.length - 1];
-  const enforceType = (name, val, ann, line, col) => {
-    if (!ann) return val;
-    if (ann === "int") {
-      if (typeof val !== "number" || Number.isNaN(val)) {
-        throw makeError(lines, "Runtime", line, col, `Type mismatch: "${name}" is an int, so it expects a whole number.`, "Example: int count = 5");
-      }
-      return Math.trunc(val);
+  const registerFn = (fn) => {
+    const list = functions.get(fn.name) ?? [];
+    const existingIdx = list.findIndex((f) => f.params.length === fn.params.length);
+    if (existingIdx !== -1) list[existingIdx] = fn;
+    else list.push(fn);
+    functions.set(fn.name, list);
+  };
+  const resolveFn = (name, argCount, map = functions) => {
+    const list = map.get(name);
+    if (!list || list.length === 0) return void 0;
+    const exact = list.find((f) => f.params.length === argCount);
+    if (exact) return exact;
+    const withDefaults = list.find((f) => {
+      const minArgs = f.params.filter((p) => p.defaultValue === void 0 || p.defaultValue === null).length;
+      return argCount >= minArgs && argCount <= f.params.length;
+    });
+    if (withDefaults) return withDefaults;
+    return list[0];
+  };
+  const defaultValueForType = (ann) => {
+    if (!ann) return 0;
+    if (ann.startsWith("vector") || ann.startsWith("deque") || ann.startsWith("list") || ann.startsWith("array")) return [];
+    if (ann.startsWith("stack")) {
+      const arr = [];
+      containerKinds.set(arr, "stack");
+      return arr;
     }
-    if (ann === "double") {
+    if (ann.startsWith("queue")) {
+      const arr = [];
+      containerKinds.set(arr, "queue");
+      return arr;
+    }
+    if (ann.startsWith("map") || ann.startsWith("unordered_map")) {
+      return { __nileType: "map", entries: /* @__PURE__ */ new Map() };
+    }
+    if (ann.startsWith("set") || ann.startsWith("unordered_set")) {
+      return { __nileType: "set", entries: /* @__PURE__ */ new Map() };
+    }
+    if (ann.startsWith("pair")) {
+      const fields = /* @__PURE__ */ new Map([["first", 0], ["second", 0]]);
+      return { __nileType: "object", typeName: "pair", fields, isPair: true };
+    }
+    switch (ann) {
+      case "string":
+      case "char":
+        return "";
+      case "bool":
+        return false;
+      case "int":
+      case "double":
+      case "float":
+      case "long":
+      case "short":
+      case "unsigned":
+      case "signed":
+      case "size_t":
+        return 0;
+      default:
+        return null;
+    }
+  };
+  const coerceInitValue = (val, ann, line, col, name) => {
+    if (!ann) return val;
+    if (ann.startsWith("stack") && Array.isArray(val)) {
+      containerKinds.set(val, "stack");
+      return val;
+    }
+    if (ann.startsWith("queue") && Array.isArray(val)) {
+      containerKinds.set(val, "queue");
+      return val;
+    }
+    if ((ann.startsWith("map") || ann.startsWith("unordered_map")) && Array.isArray(val)) {
+      const m = { __nileType: "map", entries: /* @__PURE__ */ new Map() };
+      for (const item of val) {
+        if (Array.isArray(item) && item.length >= 2) {
+          m.entries.set(makeKey(item[0]), { key: item[0], value: item[1] });
+        } else if (isNileObject(item) && item.isPair) {
+          const k = item.fields.get("first") ?? "";
+          const v = item.fields.get("second") ?? 0;
+          m.entries.set(makeKey(k), { key: k, value: v });
+        }
+      }
+      return m;
+    }
+    if ((ann.startsWith("set") || ann.startsWith("unordered_set")) && Array.isArray(val)) {
+      const s = { __nileType: "set", entries: /* @__PURE__ */ new Map() };
+      for (const item of val) s.entries.set(makeKey(item), item);
+      return s;
+    }
+    if (ann.startsWith("pair") && Array.isArray(val)) {
+      const fields = /* @__PURE__ */ new Map([["first", val[0] ?? 0], ["second", val[1] ?? 0]]);
+      return { __nileType: "object", typeName: "pair", fields, isPair: true };
+    }
+    return enforceType(name, val, ann, line, col);
+  };
+  const enforceType = (name, val, ann, line, col) => {
+    if (!ann || ann === "auto" || ann === "void" || ann === "array") return val;
+    if (ann === "int" || ann === "long" || ann === "short" || ann === "unsigned" || ann === "signed" || ann === "size_t") {
       if (typeof val !== "number" || Number.isNaN(val)) {
-        throw makeError(lines, "Runtime", line, col, `Type mismatch: "${name}" is a double, so it expects a number.`, "Example: double price = 9.99");
+        throw makeError(lines, "Runtime", line, col, `Type mismatch: "${name}" is an ${ann}, so it expects a whole number.`, `Example: ${ann} count = 5`);
+      }
+      const truncated = Math.trunc(val);
+      return ann === "unsigned" || ann === "size_t" ? Math.max(0, truncated) : truncated;
+    }
+    if (ann === "double" || ann === "float") {
+      if (typeof val !== "number" || Number.isNaN(val)) {
+        throw makeError(lines, "Runtime", line, col, `Type mismatch: "${name}" is a ${ann}, so it expects a number.`, `Example: ${ann} price = 9.99`);
       }
       return val;
     }
@@ -1873,6 +3301,11 @@ function runMyLang(source) {
         throw makeError(lines, "Runtime", line, col, `Type mismatch: "${name}" is a string, so it expects text in quotes.`, 'Example: string name = "Alex"');
       }
       return val;
+    }
+    if (ann === "char") {
+      if (typeof val === "number") return String.fromCharCode(Math.trunc(val));
+      if (typeof val === "string") return val.charAt(0);
+      throw makeError(lines, "Runtime", line, col, `Type mismatch: "${name}" is a char, so it expects a single character.`, "Example: char ch = 'A'");
     }
     if (ann === "bool") {
       if (typeof val !== "boolean") {
@@ -1893,12 +3326,16 @@ function runMyLang(source) {
     flushCout();
     const endTime = typeof performance !== "undefined" ? performance.now() : Date.now();
     const variables = [];
-    for (const [name, entry] of globalScope.entries()) {
+    const combinedScope = new Map(globalScope);
+    if (mainScope) {
+      for (const [k, v] of mainScope.entries()) combinedScope.set(k, v);
+    }
+    for (const [name, entry] of combinedScope.entries()) {
       const val = entry.value;
       variables.push({
         name,
         value: val,
-        type: Array.isArray(val) ? "array" : isNileObject(val) ? val.isEnum ? "enum" : "object" : typeof val === "number" ? "number" : typeof val === "string" ? "string" : "boolean",
+        type: val === null ? "null" : Array.isArray(val) ? "array" : isNileMap(val) ? "map" : isNileSet(val) ? "set" : isNileFunction(val) ? "function" : isNileObject(val) ? val.isEnum ? "enum" : val.isNamespace ? "namespace" : "object" : typeof val === "number" ? "number" : typeof val === "string" ? "string" : "boolean",
         updatedAtLine: entry.updatedAtLine,
         isConst: entry.isConst
       });
@@ -1914,9 +3351,13 @@ function runMyLang(source) {
     };
   };
   const isTruthy = (val) => {
+    if (val === null) return false;
     if (typeof val === "boolean") return val;
     if (typeof val === "number") return val !== 0 && !Number.isNaN(val);
     if (Array.isArray(val)) return val.length > 0;
+    if (isNileMap(val)) return val.entries.size > 0;
+    if (isNileSet(val)) return val.entries.size > 0;
+    if (isNileFunction(val)) return true;
     if (isNileObject(val)) return true;
     return val.length > 0;
   };
@@ -1927,7 +3368,7 @@ function runMyLang(source) {
         "Runtime",
         line,
         col,
-        `Cannot use "${op}" with ${Array.isArray(val) ? "an array" : isNileObject(val) ? val.typeName : `"${val}"`}.`,
+        `Cannot use "${op}" with ${val === null ? "nullptr" : Array.isArray(val) ? "an array" : isNileObject(val) ? val.typeName : `"${formatValue(val)}"`}.`,
         `The "${op}" operator only works with numbers.`
       );
     }
@@ -1940,121 +3381,201 @@ function runMyLang(source) {
       outputTruncated = true;
     }
   };
-  const callBuiltin = (name, args, line, col) => {
-    switch (name) {
-      case "len": {
-        if (args.length !== 1) throw makeError(lines, "Runtime", line, col, "len() expects 1 argument.", "Example: len(nums)");
-        const v = args[0];
-        if (Array.isArray(v) || typeof v === "string") return { handled: true, result: v.length };
-        throw makeError(lines, "Runtime", line, col, "len() works on arrays or text strings.", 'Example: len("hello")');
-      }
-      case "push": {
-        if (args.length !== 2 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "push() expects (array, value).", "Example: push(nums, 42)");
-        args[0].push(args[1]);
-        return { handled: true, result: args[0].length };
-      }
-      case "pop": {
-        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "pop() expects an array.", "Example: pop(nums)");
-        if (args[0].length === 0) throw makeError(lines, "Runtime", line, col, "Cannot pop() from an empty array.", "Check len(arr) > 0 first.");
-        return { handled: true, result: args[0].pop() };
-      }
-      case "sort": {
-        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "sort() expects an array.", "Example: sort(nums)");
-        args[0].sort((a, b) => {
-          if (typeof a === "number" && typeof b === "number") return a - b;
-          return formatValue(a).localeCompare(formatValue(b));
-        });
-        return { handled: true, result: args[0] };
-      }
-      case "reverse": {
-        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "reverse() expects an array.", "Example: reverse(nums)");
-        args[0].reverse();
-        return { handled: true, result: args[0] };
-      }
-      case "contains": {
-        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "contains() expects (listOrText, value).", 'Example: contains("NileML", "ML")');
-        if (Array.isArray(args[0])) return { handled: true, result: args[0].includes(args[1]) };
-        if (typeof args[0] === "string") return { handled: true, result: args[0].includes(formatValue(args[1])) };
-        throw makeError(lines, "Runtime", line, col, "contains() works on arrays or strings.", 'Example: contains(items, "gold")');
-      }
-      case "toUpper":
-        return { handled: true, result: formatValue(args[0] ?? "").toUpperCase() };
-      case "toLower":
-        return { handled: true, result: formatValue(args[0] ?? "").toLowerCase() };
-      case "substr": {
-        if (args.length < 2 || typeof args[0] !== "string") {
-          throw makeError(lines, "Runtime", line, col, "substr() expects (text, start, [length]).", 'Example: substr("NileML", 0, 4)');
+  const readCinToken = () => {
+    if (inputQueue.length === 0) return "";
+    return inputQueue.shift() ?? "";
+  };
+  const constructObject = (className, argValues, line, col) => {
+    const structDef = structs.get(className);
+    if (!structDef) {
+      throw makeError(lines, "Runtime", line, col, `Class or struct "${className}" is not defined.`, `Define it with: class ${className} { ... }`);
+    }
+    const chain = [];
+    let cur = structDef;
+    const seen = /* @__PURE__ */ new Set();
+    while (cur && !seen.has(cur.name)) {
+      seen.add(cur.name);
+      chain.unshift(cur);
+      cur = cur.baseClass ? structs.get(cur.baseClass) : void 0;
+    }
+    const fields = /* @__PURE__ */ new Map();
+    const methods = /* @__PURE__ */ new Map();
+    const privateFields = /* @__PURE__ */ new Set();
+    const privateMethods = /* @__PURE__ */ new Set();
+    for (const def of chain) {
+      for (const field of def.fields) {
+        if (field.defaultValue) {
+          fields.set(field.name, coerceInitValue(evalExpr(field.defaultValue), field.typeAnnotation, line, col, field.name));
+        } else if (field.initArgs) {
+          fields.set(field.name, defaultValueForType(field.typeAnnotation));
+        } else {
+          fields.set(field.name, defaultValueForType(field.typeAnnotation));
         }
-        const start = expectNumber(args[1], "substr", line, col);
-        const len = args.length >= 3 ? expectNumber(args[2], "substr", line, col) : void 0;
-        return {
-          handled: true,
-          result: len === void 0 ? args[0].slice(start) : args[0].slice(start, start + len)
-        };
+        if (field.isPrivate) privateFields.add(field.name);
+        else privateFields.delete(field.name);
       }
-      case "sqrt": {
-        const n = expectNumber(args[0] ?? "", "sqrt", line, col);
-        if (n < 0) throw makeError(lines, "Runtime", line, col, "Cannot take sqrt() of a negative number.", "Pass 0 or a positive number.");
-        return { handled: true, result: Math.sqrt(n) };
+      for (const m of def.methods) {
+        if (m.isConstructor && def.name !== structDef.name) continue;
+        const list = methods.get(m.name) ?? [];
+        const idx = list.findIndex((x) => x.params.length === m.params.length);
+        if (idx !== -1) list[idx] = m;
+        else list.push(m);
+        methods.set(m.name, list);
+        if (m.isPrivate) privateMethods.add(m.name);
+        else privateMethods.delete(m.name);
       }
-      case "abs":
-        return { handled: true, result: Math.abs(expectNumber(args[0] ?? "", "abs", line, col)) };
-      case "floor":
-        return { handled: true, result: Math.floor(expectNumber(args[0] ?? "", "floor", line, col)) };
-      case "ceil":
-        return { handled: true, result: Math.ceil(expectNumber(args[0] ?? "", "ceil", line, col)) };
-      case "round":
-        return { handled: true, result: Math.round(expectNumber(args[0] ?? "", "round", line, col)) };
-      case "min":
-        return { handled: true, result: Math.min(...args.map((a) => expectNumber(a, "min", line, col))) };
-      case "max":
-        return { handled: true, result: Math.max(...args.map((a) => expectNumber(a, "max", line, col))) };
-      case "pow":
-        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "pow() expects 2 numbers.", "Example: pow(2, 8)");
-        return { handled: true, result: Math.pow(expectNumber(args[0], "pow", line, col), expectNumber(args[1], "pow", line, col)) };
-      case "toNumber": {
-        const v = Number(args[0]);
-        if (Number.isNaN(v)) throw makeError(lines, "Runtime", line, col, `Cannot convert "${formatValue(args[0] ?? "")}" to a number.`, 'Pass numeric text like "42".');
-        return { handled: true, result: v };
+    }
+    const obj = {
+      __nileType: "object",
+      typeName: structDef.name,
+      fields,
+      methods,
+      privateFields,
+      privateMethods,
+      baseClass: structDef.baseClass
+    };
+    const ctorList = structDef.methods.filter((m) => m.isConstructor);
+    if (ctorList.length > 0) {
+      const ctor = ctorList.find((c) => c.params.length === argValues.length) ?? ctorList.find((c) => {
+        const minArgs = c.params.filter((p) => !p.defaultValue).length;
+        return argValues.length >= minArgs && argValues.length <= c.params.length;
+      }) ?? ctorList[0];
+      if (ctor.initializers && ctor.initializers.length > 0) {
+        const initScope = /* @__PURE__ */ new Map();
+        ctor.params.forEach((p, idx) => {
+          const v = idx < argValues.length ? argValues[idx] : p.defaultValue ? evalExpr(p.defaultValue) : 0;
+          initScope.set(p.name, { value: v, isConst: false, updatedAtLine: ctor.line });
+        });
+        scopes.push(initScope);
+        thisStack.push(obj);
+        try {
+          for (const init of ctor.initializers) {
+            const vals = init.args.map((a) => evalExpr(a));
+            const baseDef = structs.get(init.field);
+            if (baseDef && init.field === obj.baseClass) {
+              const baseCtors = baseDef.methods.filter((m) => m.isConstructor);
+              if (baseCtors.length > 0) {
+                const baseCtor = baseCtors.find((c) => c.params.length === vals.length) ?? baseCtors.find((c) => {
+                  const minA = c.params.filter((p) => !p.defaultValue).length;
+                  return vals.length >= minA && vals.length <= c.params.length;
+                }) ?? baseCtors[0];
+                if (baseCtor.initializers && baseCtor.initializers.length > 0) {
+                  const baseInitScope = /* @__PURE__ */ new Map();
+                  baseCtor.params.forEach((p, idx) => {
+                    const v = idx < vals.length ? vals[idx] : p.defaultValue ? evalExpr(p.defaultValue) : 0;
+                    baseInitScope.set(p.name, { value: v, isConst: false, updatedAtLine: baseCtor.line });
+                  });
+                  scopes.push(baseInitScope);
+                  try {
+                    for (const bi of baseCtor.initializers) {
+                      const bVals = bi.args.map((a) => evalExpr(a));
+                      obj.fields.set(bi.field, bVals.length <= 1 ? bVals[0] ?? 0 : bVals);
+                    }
+                  } finally {
+                    scopes.pop();
+                  }
+                }
+                invokeFunction(baseCtor, vals, line, col, obj);
+              }
+            } else {
+              obj.fields.set(init.field, vals.length <= 1 ? vals[0] ?? 0 : vals);
+            }
+          }
+        } finally {
+          thisStack.pop();
+          scopes.pop();
+        }
       }
-      case "toText":
-        return { handled: true, result: formatValue(args[0] ?? "") };
+      invokeFunction(ctor, argValues, line, col, obj);
+    } else {
+      structDef.fields.forEach((field, idx) => {
+        if (idx < argValues.length) {
+          fields.set(field.name, argValues[idx]);
+        }
+      });
+    }
+    return obj;
+  };
+  const applyCast = (targetType, val, line, col) => {
+    switch (targetType) {
+      case "int":
+      case "long":
+      case "short":
+      case "unsigned":
+      case "signed":
+      case "size_t": {
+        if (typeof val === "boolean") return val ? 1 : 0;
+        const n = Number(val);
+        if (Number.isNaN(n)) throw makeError(lines, "Runtime", line, col, `Cannot cast "${formatValue(val)}" to ${targetType}.`, "Pass a number or numeric string.");
+        return Math.trunc(n);
+      }
+      case "double":
+      case "float": {
+        if (typeof val === "boolean") return val ? 1 : 0;
+        const n = Number(val);
+        if (Number.isNaN(n)) throw makeError(lines, "Runtime", line, col, `Cannot cast "${formatValue(val)}" to ${targetType}.`, "Pass a number or numeric string.");
+        return n;
+      }
+      case "bool":
+        return isTruthy(val);
+      case "string":
+        return formatValue(val);
+      case "char":
+        if (typeof val === "number") return String.fromCharCode(Math.trunc(val));
+        return formatValue(val).charAt(0);
       default:
-        return { handled: false, result: 0 };
+        return val;
     }
   };
-  const applyBinaryMath = (op, left, right, line, col) => {
-    switch (op) {
-      case "+":
-        if (typeof left === "number" && typeof right === "number") return left + right;
-        return formatValue(left) + formatValue(right);
-      case "-":
-        return expectNumber(left, "-", line, col) - expectNumber(right, "-", line, col);
-      case "*":
-        return expectNumber(left, "*", line, col) * expectNumber(right, "*", line, col);
-      case "/": {
-        const l = expectNumber(left, "/", line, col);
-        const r = expectNumber(right, "/", line, col);
-        if (r === 0) throw makeError(lines, "Runtime", line, col, "Cannot divide a number by zero.", 'Make sure the value on the right side of "/" is not 0.');
-        return l / r;
-      }
-      case "%": {
-        const l = expectNumber(left, "%", line, col);
-        const r = expectNumber(right, "%", line, col);
-        if (r === 0) throw makeError(lines, "Runtime", line, col, "Cannot take modulo (%) by zero.", 'Make sure the right side of "%" is not 0.');
-        return l % r;
-      }
+  const invokeCallable = (callee, argValues, line, col) => {
+    if (isNileFunction(callee)) {
+      return invokeClosure(callee, argValues, line, col);
     }
+    throw makeError(lines, "Runtime", line, col, "Value is not callable.", "Pass a lambda or function.");
+  };
+  const invokeClosure = (fn, argValues, line, col) => {
+    if (callDepth >= MAX_CALL_DEPTH) {
+      throw makeError(lines, "Runtime", line, col, `Function call depth exceeded the safety limit (${MAX_CALL_DEPTH}).`, "Make sure recursive functions have a base case.");
+    }
+    const local = /* @__PURE__ */ new Map();
+    fn.params.forEach((param, idx) => {
+      const val = idx < argValues.length ? argValues[idx] : param.defaultValue ? evalExpr(param.defaultValue) : 0;
+      local.set(param.name, { value: val, isConst: false, typeAnnotation: param.typeAnnotation, updatedAtLine: fn.line });
+    });
+    const savedScopes = scopes.slice();
+    scopes.length = 0;
+    for (const s of fn.closureScopes) scopes.push(s);
+    scopes.push(local);
+    callDepth += 1;
+    const savedLoop = loopDepth;
+    const savedSwitch = switchDepth;
+    loopDepth = 0;
+    switchDepth = 0;
+    let returnValue = 0;
+    try {
+      execBlock(fn.body);
+    } catch (sig) {
+      if (sig instanceof ReturnSignal) returnValue = sig.value;
+      else throw sig;
+    } finally {
+      loopDepth = savedLoop;
+      switchDepth = savedSwitch;
+      scopes.length = 0;
+      for (const s of savedScopes) scopes.push(s);
+      callDepth -= 1;
+    }
+    return returnValue;
   };
   const invokeFunction = (fn, argValues, line, col, receiver) => {
-    if (argValues.length !== fn.params.length) {
+    const minArgs = fn.params.filter((p) => !p.defaultValue).length;
+    if (argValues.length < minArgs || argValues.length > fn.params.length) {
       throw makeError(
         lines,
         "Runtime",
         line,
         col,
-        `Function "${fn.name}" expects ${fn.params.length} argument(s), but got ${argValues.length}.`,
-        `Call it like: ${fn.name}(${fn.params.join(", ")})`
+        `Function "${fn.name}" expects ${minArgs === fn.params.length ? fn.params.length : `${minArgs}\u2013${fn.params.length}`} argument(s), but got ${argValues.length}.`,
+        `Call it like: ${fn.name}(${fn.params.map((p) => p.name).join(", ")})`
       );
     }
     if (callDepth >= MAX_CALL_DEPTH) {
@@ -2069,8 +3590,11 @@ function runMyLang(source) {
     }
     const local = /* @__PURE__ */ new Map();
     fn.params.forEach((param, idx) => {
-      local.set(param, { value: argValues[idx], isConst: false, updatedAtLine: fn.line });
+      const val = idx < argValues.length ? argValues[idx] : param.defaultValue ? evalExpr(param.defaultValue) : 0;
+      local.set(param.name, { value: val, isConst: false, typeAnnotation: param.typeAnnotation, updatedAtLine: fn.line });
     });
+    const isTopLevelMain = fn.name === "main" && callDepth === 0 && !receiver;
+    if (isTopLevelMain) mainScope = local;
     callDepth += 1;
     scopes.push(local);
     if (receiver) thisStack.push(receiver);
@@ -2096,84 +3620,800 @@ function runMyLang(source) {
     }
     return returnValue;
   };
+  const callBuiltin = (name, args, line, col) => {
+    switch (name) {
+      case "len": {
+        if (args.length !== 1) throw makeError(lines, "Runtime", line, col, "len() expects 1 argument.", "Example: len(nums)");
+        const v = args[0];
+        if (Array.isArray(v) || typeof v === "string") return { handled: true, result: v.length };
+        if (isNileMap(v)) return { handled: true, result: v.entries.size };
+        if (isNileSet(v)) return { handled: true, result: v.entries.size };
+        throw makeError(lines, "Runtime", line, col, "len() works on arrays, maps, sets, or text strings.", 'Example: len("hello")');
+      }
+      case "push": {
+        if (args.length !== 2 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "push() expects (array, value).", "Example: push(nums, 42)");
+        args[0].push(args[1]);
+        return { handled: true, result: args[0].length };
+      }
+      case "pop": {
+        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "pop() expects an array.", "Example: pop(nums)");
+        if (args[0].length === 0) throw makeError(lines, "Runtime", line, col, "Cannot pop() from an empty array.", "Check len(arr) > 0 first.");
+        return { handled: true, result: args[0].pop() };
+      }
+      case "sort": {
+        if (args.length < 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "sort() expects an array.", "Example: sort(nums)");
+        const cmp = args[1];
+        if (cmp && isNileFunction(cmp)) {
+          args[0].sort((a, b) => isTruthy(invokeClosure(cmp, [a, b], line, col)) ? -1 : 1);
+        } else {
+          args[0].sort((a, b) => {
+            if (typeof a === "number" && typeof b === "number") return a - b;
+            return formatValue(a).localeCompare(formatValue(b));
+          });
+        }
+        return { handled: true, result: args[0] };
+      }
+      case "reverse": {
+        if (args.length !== 1) throw makeError(lines, "Runtime", line, col, "reverse() expects an array or string.", "Example: reverse(nums)");
+        if (Array.isArray(args[0])) {
+          args[0].reverse();
+          return { handled: true, result: args[0] };
+        }
+        if (typeof args[0] === "string") {
+          return { handled: true, result: Array.from(args[0]).reverse().join("") };
+        }
+        throw makeError(lines, "Runtime", line, col, "reverse() expects an array or string.", "Example: reverse(nums)");
+      }
+      case "find": {
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "find() expects (container, value).", "Example: find(nums, 42)");
+        if (Array.isArray(args[0])) return { handled: true, result: args[0].indexOf(args[1]) };
+        if (typeof args[0] === "string") return { handled: true, result: args[0].indexOf(formatValue(args[1])) };
+        if (isNileMap(args[0])) return { handled: true, result: args[0].entries.has(makeKey(args[1])) };
+        if (isNileSet(args[0])) return { handled: true, result: args[0].entries.has(makeKey(args[1])) };
+        return { handled: true, result: -1 };
+      }
+      case "count": {
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "count() expects (container, value).", "Example: count(nums, 5)");
+        if (Array.isArray(args[0])) return { handled: true, result: args[0].filter((x) => x === args[1]).length };
+        if (typeof args[0] === "string") {
+          const target = formatValue(args[1]);
+          return { handled: true, result: Array.from(args[0]).filter((c) => c === target).length };
+        }
+        if (isNileMap(args[0])) return { handled: true, result: args[0].entries.has(makeKey(args[1])) ? 1 : 0 };
+        if (isNileSet(args[0])) return { handled: true, result: args[0].entries.has(makeKey(args[1])) ? 1 : 0 };
+        return { handled: true, result: 0 };
+      }
+      case "accumulate": {
+        if (args.length < 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "accumulate() expects (array, [init]).", "Example: accumulate(nums, 0)");
+        let acc = args.length >= 2 ? expectNumber(args[1], "accumulate", line, col) : 0;
+        for (const item of args[0]) acc += expectNumber(item, "accumulate", line, col);
+        return { handled: true, result: acc };
+      }
+      case "min_element": {
+        if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length === 0) throw makeError(lines, "Runtime", line, col, "min_element() expects a non-empty array.", "Example: min_element(nums)");
+        return { handled: true, result: Math.min(...args[0].map((v) => expectNumber(v, "min_element", line, col))) };
+      }
+      case "max_element": {
+        if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length === 0) throw makeError(lines, "Runtime", line, col, "max_element() expects a non-empty array.", "Example: max_element(nums)");
+        return { handled: true, result: Math.max(...args[0].map((v) => expectNumber(v, "max_element", line, col))) };
+      }
+      case "fill": {
+        if (args.length !== 2 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "fill() expects (array, value).", "Example: fill(nums, 0)");
+        args[0].fill(args[1]);
+        return { handled: true, result: args[0] };
+      }
+      case "unique": {
+        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "unique() expects an array.", "Example: unique(nums)");
+        const out = [];
+        for (const item of args[0]) {
+          if (out.length === 0 || out[out.length - 1] !== item) out.push(item);
+        }
+        return { handled: true, result: out };
+      }
+      case "contains": {
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "contains() expects (listOrText, value).", 'Example: contains("NileML", "ML")');
+        if (Array.isArray(args[0])) return { handled: true, result: args[0].includes(args[1]) };
+        if (typeof args[0] === "string") return { handled: true, result: args[0].includes(formatValue(args[1])) };
+        if (isNileMap(args[0])) return { handled: true, result: args[0].entries.has(makeKey(args[1])) };
+        if (isNileSet(args[0])) return { handled: true, result: args[0].entries.has(makeKey(args[1])) };
+        throw makeError(lines, "Runtime", line, col, "contains() works on arrays, maps, sets, or strings.", 'Example: contains(items, "gold")');
+      }
+      case "toUpper":
+        return { handled: true, result: formatValue(args[0] ?? "").toUpperCase() };
+      case "toLower":
+        return { handled: true, result: formatValue(args[0] ?? "").toLowerCase() };
+      case "toupper": {
+        const s = formatValue(args[0] ?? "");
+        return { handled: true, result: typeof args[0] === "number" ? String.fromCharCode(args[0]).toUpperCase().charCodeAt(0) : s.toUpperCase() };
+      }
+      case "tolower": {
+        const s = formatValue(args[0] ?? "");
+        return { handled: true, result: typeof args[0] === "number" ? String.fromCharCode(args[0]).toLowerCase().charCodeAt(0) : s.toLowerCase() };
+      }
+      case "isalpha": {
+        const ch = typeof args[0] === "number" ? String.fromCharCode(args[0]) : formatValue(args[0] ?? "").charAt(0);
+        return { handled: true, result: /^[a-zA-Z]$/.test(ch) };
+      }
+      case "isdigit": {
+        const ch = typeof args[0] === "number" ? String.fromCharCode(args[0]) : formatValue(args[0] ?? "").charAt(0);
+        return { handled: true, result: /^[0-9]$/.test(ch) };
+      }
+      case "isalnum": {
+        const ch = typeof args[0] === "number" ? String.fromCharCode(args[0]) : formatValue(args[0] ?? "").charAt(0);
+        return { handled: true, result: /^[a-zA-Z0-9]$/.test(ch) };
+      }
+      case "isspace": {
+        const ch = typeof args[0] === "number" ? String.fromCharCode(args[0]) : formatValue(args[0] ?? "").charAt(0);
+        return { handled: true, result: /^\s$/.test(ch) };
+      }
+      case "isupper": {
+        const ch = typeof args[0] === "number" ? String.fromCharCode(args[0]) : formatValue(args[0] ?? "").charAt(0);
+        return { handled: true, result: /^[A-Z]$/.test(ch) };
+      }
+      case "islower": {
+        const ch = typeof args[0] === "number" ? String.fromCharCode(args[0]) : formatValue(args[0] ?? "").charAt(0);
+        return { handled: true, result: /^[a-z]$/.test(ch) };
+      }
+      case "substr": {
+        if (args.length < 2 || typeof args[0] !== "string") throw makeError(lines, "Runtime", line, col, "substr() expects (text, start, [length]).", 'Example: substr("NileML", 0, 4)');
+        const start = expectNumber(args[1], "substr", line, col);
+        const len = args.length >= 3 ? expectNumber(args[2], "substr", line, col) : void 0;
+        return { handled: true, result: len === void 0 ? args[0].slice(start) : args[0].slice(start, start + len) };
+      }
+      case "sqrt": {
+        const n = expectNumber(args[0] ?? "", "sqrt", line, col);
+        if (n < 0) throw makeError(lines, "Runtime", line, col, "Cannot take sqrt() of a negative number.", "Pass 0 or a positive number.");
+        return { handled: true, result: Math.sqrt(n) };
+      }
+      case "cbrt":
+        return { handled: true, result: Math.cbrt(expectNumber(args[0] ?? "", "cbrt", line, col)) };
+      case "abs":
+      case "fabs":
+        return { handled: true, result: Math.abs(expectNumber(args[0] ?? "", name, line, col)) };
+      case "floor":
+        return { handled: true, result: Math.floor(expectNumber(args[0] ?? "", "floor", line, col)) };
+      case "ceil":
+        return { handled: true, result: Math.ceil(expectNumber(args[0] ?? "", "ceil", line, col)) };
+      case "round":
+        return { handled: true, result: Math.round(expectNumber(args[0] ?? "", "round", line, col)) };
+      case "trunc":
+        return { handled: true, result: Math.trunc(expectNumber(args[0] ?? "", "trunc", line, col)) };
+      case "min":
+        return { handled: true, result: Math.min(...args.map((a) => expectNumber(a, "min", line, col))) };
+      case "max":
+        return { handled: true, result: Math.max(...args.map((a) => expectNumber(a, "max", line, col))) };
+      case "pow":
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "pow() expects 2 numbers.", "Example: pow(2, 8)");
+        return { handled: true, result: Math.pow(expectNumber(args[0], "pow", line, col), expectNumber(args[1], "pow", line, col)) };
+      case "hypot":
+        return { handled: true, result: Math.hypot(...args.map((a) => expectNumber(a, "hypot", line, col))) };
+      case "gcd":
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "gcd() expects 2 integers.", "Example: gcd(12, 18)");
+        return { handled: true, result: cppGcd(expectNumber(args[0], "gcd", line, col), expectNumber(args[1], "gcd", line, col)) };
+      case "lcm":
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "lcm() expects 2 integers.", "Example: lcm(4, 6)");
+        return { handled: true, result: cppLcm(expectNumber(args[0], "lcm", line, col), expectNumber(args[1], "lcm", line, col)) };
+      case "toNumber":
+      case "stod":
+      case "stof":
+      case "atof": {
+        const v = Number(args[0]);
+        if (Number.isNaN(v)) throw makeError(lines, "Runtime", line, col, `Cannot convert "${formatValue(args[0] ?? "")}" to a number.`, 'Pass numeric text like "42".');
+        return { handled: true, result: v };
+      }
+      case "stoi":
+      case "stol":
+      case "atoi": {
+        const v = parseInt(formatValue(args[0] ?? ""), 10);
+        if (Number.isNaN(v)) throw makeError(lines, "Runtime", line, col, `Cannot convert "${formatValue(args[0] ?? "")}" to an integer.`, 'Pass numeric text like "42".');
+        return { handled: true, result: v };
+      }
+      case "toText":
+      case "to_string":
+        return { handled: true, result: formatValue(args[0] ?? "") };
+      case "say":
+      case "print": {
+        if (coutBuffer.length > 0) {
+          printLine(coutBuffer);
+          coutBuffer = "";
+        }
+        printLine(args.map((a) => formatValue(a)).join(" "));
+        return { handled: true, result: 0 };
+      }
+      case "str":
+        return { handled: true, result: formatValue(args[0] ?? "") };
+      case "printf": {
+        if (args.length < 1) throw makeError(lines, "Runtime", line, col, "printf() expects a format string.", 'Example: printf("Score: %d\\n", 42);');
+        const fmt = formatValue(args[0]);
+        const rest = args.slice(1).map((a) => typeof a === "number" || typeof a === "string" || typeof a === "boolean" || a === null ? a : formatValue(a));
+        const rendered = formatPrintf(fmt, rest, (v) => formatValue(v));
+        const segments = rendered.split("\n");
+        coutBuffer += segments[0];
+        for (let idx = 1; idx < segments.length; idx++) {
+          printLine(coutBuffer);
+          coutBuffer = segments[idx];
+        }
+        return { handled: true, result: rendered.length };
+      }
+      case "setInput": {
+        const raw = formatValue(args[0] ?? "");
+        inputQueue = raw.split(/\r?\n|\s+/).filter((s) => s.length > 0);
+        return { handled: true, result: inputQueue.length };
+      }
+      case "make_pair": {
+        const fields = /* @__PURE__ */ new Map([["first", args[0] ?? 0], ["second", args[1] ?? 0]]);
+        return { handled: true, result: { __nileType: "object", typeName: "pair", fields, isPair: true } };
+      }
+      case "typeOf": {
+        if (args.length !== 1) throw makeError(lines, "Runtime", line, col, "typeOf() expects 1 argument.", "Example: typeOf(x)");
+        const v = args[0];
+        if (v === null) return { handled: true, result: "nullptr" };
+        if (Array.isArray(v)) return { handled: true, result: "array" };
+        if (isNileMap(v)) return { handled: true, result: "map" };
+        if (isNileSet(v)) return { handled: true, result: "set" };
+        if (isNileFunction(v)) return { handled: true, result: "function" };
+        if (isNileObject(v)) return { handled: true, result: v.isEnum ? "enum" : v.isNamespace ? "namespace" : v.typeName };
+        if (typeof v === "boolean") return { handled: true, result: "bool" };
+        if (typeof v === "number") return { handled: true, result: "number" };
+        return { handled: true, result: "string" };
+      }
+      case "random":
+        return { handled: true, result: Math.random() };
+      case "rand":
+        return { handled: true, result: rng() };
+      case "srand":
+        rng = createSeededRng(expectNumber(args[0] ?? 1, "srand", line, col));
+        return { handled: true, result: 0 };
+      case "randInt": {
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "randInt() expects (min, max).", "Example: randInt(1, 6)");
+        const lo = Math.ceil(expectNumber(args[0], "randInt", line, col));
+        const hi = Math.floor(expectNumber(args[1], "randInt", line, col));
+        if (hi < lo) throw makeError(lines, "Runtime", line, col, `randInt() max (${hi}) cannot be less than min (${lo}).`, "Pass randInt(1, 10) with min <= max.");
+        return { handled: true, result: Math.floor(Math.random() * (hi - lo + 1)) + lo };
+      }
+      case "clamp": {
+        if (args.length !== 3) throw makeError(lines, "Runtime", line, col, "clamp() expects (value, min, max).", "Example: clamp(score, 0, 100)");
+        const v = expectNumber(args[0], "clamp", line, col);
+        const lo = expectNumber(args[1], "clamp", line, col);
+        const hi = expectNumber(args[2], "clamp", line, col);
+        if (hi < lo) throw makeError(lines, "Runtime", line, col, `clamp() max (${hi}) cannot be less than min (${lo}).`, "Pass min <= max.");
+        return { handled: true, result: Math.min(hi, Math.max(lo, v)) };
+      }
+      case "sin":
+        return { handled: true, result: Math.sin(expectNumber(args[0] ?? "", "sin", line, col)) };
+      case "cos":
+        return { handled: true, result: Math.cos(expectNumber(args[0] ?? "", "cos", line, col)) };
+      case "tan":
+        return { handled: true, result: Math.tan(expectNumber(args[0] ?? "", "tan", line, col)) };
+      case "asin":
+        return { handled: true, result: Math.asin(expectNumber(args[0] ?? "", "asin", line, col)) };
+      case "acos":
+        return { handled: true, result: Math.acos(expectNumber(args[0] ?? "", "acos", line, col)) };
+      case "atan":
+        return { handled: true, result: Math.atan(expectNumber(args[0] ?? "", "atan", line, col)) };
+      case "atan2":
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "atan2() expects (y, x).", "Example: atan2(1, 1)");
+        return { handled: true, result: Math.atan2(expectNumber(args[0], "atan2", line, col), expectNumber(args[1], "atan2", line, col)) };
+      case "exp":
+        return { handled: true, result: Math.exp(expectNumber(args[0] ?? "", "exp", line, col)) };
+      case "log": {
+        const n = expectNumber(args[0] ?? "", "log", line, col);
+        if (n <= 0) throw makeError(lines, "Runtime", line, col, "log() requires a positive number.", "Pass a number greater than 0.");
+        return { handled: true, result: Math.log(n) };
+      }
+      case "log2": {
+        const n = expectNumber(args[0] ?? "", "log2", line, col);
+        if (n <= 0) throw makeError(lines, "Runtime", line, col, "log2() requires a positive number.", "Pass a number greater than 0.");
+        return { handled: true, result: Math.log2(n) };
+      }
+      case "log10": {
+        const n = expectNumber(args[0] ?? "", "log10", line, col);
+        if (n <= 0) throw makeError(lines, "Runtime", line, col, "log10() requires a positive number.", "Pass a number greater than 0.");
+        return { handled: true, result: Math.log10(n) };
+      }
+      case "pi":
+        return { handled: true, result: Math.PI };
+      case "sum": {
+        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "sum() expects an array of numbers.", "Example: sum([1, 2, 3])");
+        let total = 0;
+        for (const item of args[0]) total += expectNumber(item, "sum", line, col);
+        return { handled: true, result: total };
+      }
+      case "avg": {
+        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "avg() expects an array of numbers.", "Example: avg([10, 20, 30])");
+        if (args[0].length === 0) throw makeError(lines, "Runtime", line, col, "Cannot compute avg() of an empty array.", "Add at least one number to the array first.");
+        let total = 0;
+        for (const item of args[0]) total += expectNumber(item, "avg", line, col);
+        return { handled: true, result: total / args[0].length };
+      }
+      case "trim":
+        return { handled: true, result: formatValue(args[0] ?? "").trim() };
+      case "replace": {
+        if (args.length !== 3) throw makeError(lines, "Runtime", line, col, "replace() expects (text, search, replacement).", 'Example: replace("hi Alex", "Alex", "Sam")');
+        return { handled: true, result: formatValue(args[0]).split(formatValue(args[1])).join(formatValue(args[2])) };
+      }
+      case "split": {
+        if (args.length < 1 || args.length > 2) throw makeError(lines, "Runtime", line, col, "split() expects (text, separator).", 'Example: split("a,b,c", ",")');
+        const sep = args.length === 2 ? formatValue(args[1]) : " ";
+        return { handled: true, result: formatValue(args[0]).split(sep) };
+      }
+      case "join": {
+        if (args.length < 1 || args.length > 2 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "join() expects (array, [separator]).", 'Example: join(["a", "b"], ", ")');
+        const sep = args.length === 2 ? formatValue(args[1]) : ", ";
+        return { handled: true, result: args[0].map((v) => formatValue(v)).join(sep) };
+      }
+      case "indexOf": {
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "indexOf() expects (listOrText, value).", 'Example: indexOf("NileML", "ML")');
+        if (Array.isArray(args[0])) return { handled: true, result: args[0].indexOf(args[1]) };
+        if (typeof args[0] === "string") return { handled: true, result: args[0].indexOf(formatValue(args[1])) };
+        throw makeError(lines, "Runtime", line, col, "indexOf() works on arrays or strings.", 'Example: indexOf(items, "gold")');
+      }
+      case "startsWith":
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "startsWith() expects (text, prefix).", 'Example: startsWith("NileML", "Nile")');
+        return { handled: true, result: formatValue(args[0]).startsWith(formatValue(args[1])) };
+      case "endsWith":
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "endsWith() expects (text, suffix).", 'Example: endsWith("app.nml", ".nml")');
+        return { handled: true, result: formatValue(args[0]).endsWith(formatValue(args[1])) };
+      case "charAt": {
+        if (args.length !== 2 || typeof args[0] !== "string") throw makeError(lines, "Runtime", line, col, "charAt() expects (text, index).", 'Example: charAt("Nile", 0)');
+        const idx = Math.trunc(expectNumber(args[1], "charAt", line, col));
+        return { handled: true, result: args[0].charAt(idx) };
+      }
+      case "repeatStr": {
+        if (args.length !== 2) throw makeError(lines, "Runtime", line, col, "repeatStr() expects (text, count).", 'Example: repeatStr("-", 10)');
+        const count = Math.trunc(expectNumber(args[1], "repeatStr", line, col));
+        if (count < 0 || count > 1e3) throw makeError(lines, "Runtime", line, col, "repeatStr() count must be between 0 and 1000.", "Use a smaller repeat count.");
+        return { handled: true, result: formatValue(args[0]).repeat(count) };
+      }
+      case "slice": {
+        if (args.length < 2 || !Array.isArray(args[0]) && typeof args[0] !== "string") throw makeError(lines, "Runtime", line, col, "slice() expects (listOrText, start, [end]).", "Example: slice([1,2,3,4], 1, 3)");
+        const start = Math.trunc(expectNumber(args[1], "slice", line, col));
+        const end = args.length >= 3 ? Math.trunc(expectNumber(args[2], "slice", line, col)) : void 0;
+        return { handled: true, result: args[0].slice(start, end) };
+      }
+      case "insert": {
+        if (args.length !== 3 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "insert() expects (array, index, value).", "Example: insert(nums, 0, 99)");
+        const idx = Math.trunc(expectNumber(args[1], "insert", line, col));
+        args[0].splice(Math.max(0, Math.min(args[0].length, idx)), 0, args[2]);
+        return { handled: true, result: args[0].length };
+      }
+      case "removeAt": {
+        if (args.length !== 2 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "removeAt() expects (array, index).", "Example: removeAt(nums, 0)");
+        const idx = Math.trunc(expectNumber(args[1], "removeAt", line, col));
+        if (idx < 0 || idx >= args[0].length) throw makeError(lines, "Runtime", line, col, `Index ${idx} is out of bounds for array of length ${args[0].length}.`, "Use an index from 0 to len(arr) - 1.");
+        return { handled: true, result: args[0].splice(idx, 1)[0] };
+      }
+      case "clearList": {
+        if (args.length !== 1 || !Array.isArray(args[0])) throw makeError(lines, "Runtime", line, col, "clearList() expects an array.", "Example: clearList(nums)");
+        args[0].length = 0;
+        return { handled: true, result: args[0] };
+      }
+      case "range": {
+        if (args.length < 1 || args.length > 3) throw makeError(lines, "Runtime", line, col, "range() expects (end) or (start, end, [step]).", "Example: range(1, 6)");
+        const start = args.length === 1 ? 0 : expectNumber(args[0], "range", line, col);
+        const end = args.length === 1 ? expectNumber(args[0], "range", line, col) : expectNumber(args[1], "range", line, col);
+        const step = args.length === 3 ? expectNumber(args[2], "range", line, col) : start <= end ? 1 : -1;
+        if (step === 0) throw makeError(lines, "Runtime", line, col, "range() step cannot be 0.", "Use a positive or negative step like 1 or -1.");
+        const res = [];
+        if (step > 0) {
+          for (let v = start; v < end; v += step) {
+            if (res.length >= MAX_LOOP_ITERATIONS) throw makeError(lines, "Runtime", line, col, `range() exceeds the safety limit of ${MAX_LOOP_ITERATIONS.toLocaleString()} items.`, "Use a smaller range.");
+            res.push(v);
+          }
+        } else {
+          for (let v = start; v > end; v += step) {
+            if (res.length >= MAX_LOOP_ITERATIONS) throw makeError(lines, "Runtime", line, col, `range() exceeds the safety limit of ${MAX_LOOP_ITERATIONS.toLocaleString()} items.`, "Use a smaller range.");
+            res.push(v);
+          }
+        }
+        return { handled: true, result: res };
+      }
+      default:
+        if (CPP_EXCEPTION_TYPES.has(name)) {
+          return { handled: true, result: formatValue(args[0] ?? name) };
+        }
+        return { handled: false, result: 0 };
+    }
+  };
+  const applyBinaryMath = (op, left, right, line, col) => {
+    switch (op) {
+      case "+":
+        if (typeof left === "number" && typeof right === "number") return left + right;
+        return formatValue(left) + formatValue(right);
+      case "-":
+        return expectNumber(left, "-", line, col) - expectNumber(right, "-", line, col);
+      case "*":
+        return expectNumber(left, "*", line, col) * expectNumber(right, "*", line, col);
+      case "/": {
+        const l = expectNumber(left, "/", line, col);
+        const r = expectNumber(right, "/", line, col);
+        if (r === 0) throw makeError(lines, "Runtime", line, col, "Cannot divide a number by zero.", 'Make sure the value on the right side of "/" is not 0.');
+        return l / r;
+      }
+      case "%": {
+        const l = expectNumber(left, "%", line, col);
+        const r = expectNumber(right, "%", line, col);
+        if (r === 0) throw makeError(lines, "Runtime", line, col, "Cannot take modulo (%) by zero.", 'Make sure the right side of "%" is not 0.');
+        return l % r;
+      }
+      case "&":
+        return Math.trunc(expectNumber(left, "&", line, col)) & Math.trunc(expectNumber(right, "&", line, col));
+      case "|":
+        return Math.trunc(expectNumber(left, "|", line, col)) | Math.trunc(expectNumber(right, "|", line, col));
+      case "^":
+        return Math.trunc(expectNumber(left, "^", line, col)) ^ Math.trunc(expectNumber(right, "^", line, col));
+      case "<<":
+        return Math.trunc(expectNumber(left, "<<", line, col)) << Math.trunc(expectNumber(right, "<<", line, col));
+      case ">>":
+        return Math.trunc(expectNumber(left, ">>", line, col)) >> Math.trunc(expectNumber(right, ">>", line, col));
+    }
+  };
+  const applyCompoundOp = (op, cur, rhs, line, col) => {
+    if (op === "=") return rhs;
+    const mathOp = op.slice(0, -1);
+    return applyBinaryMath(mathOp, cur, rhs, line, col);
+  };
+  const evalMethodCall = (target, method, args, line, col) => {
+    if (typeof target === "string") {
+      switch (method) {
+        case "length":
+        case "size":
+          return target.length;
+        case "empty":
+          return target.length === 0;
+        case "substr": {
+          const start = expectNumber(args[0] ?? 0, "substr", line, col);
+          const count = args.length >= 2 ? expectNumber(args[1], "substr", line, col) : void 0;
+          return count === void 0 ? target.slice(start) : target.slice(start, start + count);
+        }
+        case "find":
+          return target.indexOf(formatValue(args[0] ?? ""));
+        case "rfind":
+          return target.lastIndexOf(formatValue(args[0] ?? ""));
+        case "front":
+          return target.charAt(0);
+        case "back":
+          return target.charAt(target.length - 1);
+        case "at": {
+          const idx = Math.trunc(expectNumber(args[0] ?? 0, "at", line, col));
+          if (idx < 0 || idx >= target.length) throw makeError(lines, "Runtime", line, col, `String index ${idx} out of range.`, "Check length first.");
+          return target.charAt(idx);
+        }
+        case "c_str":
+          return target;
+        case "toUpper":
+          return target.toUpperCase();
+        case "toLower":
+          return target.toLowerCase();
+        case "trim":
+          return target.trim();
+        case "starts_with":
+          return target.startsWith(formatValue(args[0] ?? ""));
+        case "ends_with":
+          return target.endsWith(formatValue(args[0] ?? ""));
+        case "contains":
+          return target.includes(formatValue(args[0] ?? ""));
+        case "replace":
+          if (args.length === 3 && typeof args[0] === "number" && typeof args[1] === "number") {
+            return target.slice(0, args[0]) + formatValue(args[2]) + target.slice(args[0] + args[1]);
+          }
+          return target.split(formatValue(args[0] ?? "")).join(formatValue(args[1] ?? ""));
+        case "erase": {
+          const start = Math.trunc(expectNumber(args[0] ?? 0, "erase", line, col));
+          const len = args.length >= 2 ? Math.trunc(expectNumber(args[1], "erase", line, col)) : target.length;
+          return target.slice(0, start) + target.slice(start + len);
+        }
+        case "append":
+          return target + formatValue(args[0] ?? "");
+      }
+    }
+    if (Array.isArray(target)) {
+      const kind = containerKinds.get(target);
+      switch (method) {
+        case "size":
+        case "length":
+          return target.length;
+        case "empty":
+          return target.length === 0;
+        case "append":
+        case "push_back":
+        case "push":
+        case "emplace_back":
+          target.push(args[0] ?? 0);
+          return target.length;
+        case "pop_back":
+          if (target.length === 0) throw makeError(lines, "Runtime", line, col, "Cannot pop_back() from an empty vector.", "Check !v.empty() first.");
+          return target.pop();
+        case "pop":
+          if (target.length === 0) throw makeError(lines, "Runtime", line, col, `Cannot pop() from an empty ${kind ?? "container"}.`, "Check !c.empty() first.");
+          return kind === "queue" ? target.shift() : target.pop();
+        case "top":
+          if (target.length === 0) throw makeError(lines, "Runtime", line, col, "Cannot read top() of an empty stack.", "Check !s.empty() first.");
+          return target[target.length - 1];
+        case "front":
+          if (target.length === 0) throw makeError(lines, "Runtime", line, col, "Cannot read front() of an empty container.", "Check !c.empty() first.");
+          return target[0];
+        case "back":
+          if (target.length === 0) throw makeError(lines, "Runtime", line, col, "Cannot read back() of an empty container.", "Check !c.empty() first.");
+          return target[target.length - 1];
+        case "at": {
+          const idx = Math.trunc(expectNumber(args[0] ?? 0, "at", line, col));
+          if (idx < 0 || idx >= target.length) throw makeError(lines, "Runtime", line, col, `Index ${idx} out of range for size ${target.length}.`, "Use 0 to size()-1.");
+          return target[idx];
+        }
+        case "clear":
+          target.length = 0;
+          return 0;
+        case "insert": {
+          const idx = Math.trunc(expectNumber(args[0] ?? 0, "insert", line, col));
+          target.splice(Math.max(0, Math.min(target.length, idx)), 0, args[1] ?? 0);
+          return target.length;
+        }
+        case "erase": {
+          const idx = Math.trunc(expectNumber(args[0] ?? 0, "erase", line, col));
+          if (idx < 0 || idx >= target.length) throw makeError(lines, "Runtime", line, col, `Index ${idx} out of bounds.`, "Use 0 to size()-1.");
+          return target.splice(idx, 1)[0];
+        }
+        case "sort":
+          if (args[0] && isNileFunction(args[0])) {
+            const cmp = args[0];
+            target.sort((a, b) => isTruthy(invokeClosure(cmp, [a, b], line, col)) ? -1 : 1);
+          } else {
+            target.sort((a, b) => typeof a === "number" && typeof b === "number" ? a - b : formatValue(a).localeCompare(formatValue(b)));
+          }
+          return target;
+        case "reverse":
+          target.reverse();
+          return target;
+        case "find":
+          return target.indexOf(args[0] ?? 0);
+        case "contains":
+          return target.includes(args[0] ?? 0);
+      }
+    }
+    if (isNileMap(target)) {
+      switch (method) {
+        case "size":
+          return target.entries.size;
+        case "empty":
+          return target.entries.size === 0;
+        case "insert":
+        case "emplace": {
+          let k = args[0] ?? "";
+          let v = args[1] ?? 0;
+          if (args.length === 1 && isNileObject(args[0]) && args[0].isPair) {
+            k = args[0].fields.get("first") ?? "";
+            v = args[0].fields.get("second") ?? 0;
+          } else if (args.length === 1 && Array.isArray(args[0])) {
+            k = args[0][0] ?? "";
+            v = args[0][1] ?? 0;
+          }
+          target.entries.set(makeKey(k), { key: k, value: v });
+          return true;
+        }
+        case "erase":
+          return target.entries.delete(makeKey(args[0] ?? ""));
+        case "count":
+          return target.entries.has(makeKey(args[0] ?? "")) ? 1 : 0;
+        case "contains":
+        case "find":
+          return target.entries.has(makeKey(args[0] ?? ""));
+        case "at": {
+          const entry = target.entries.get(makeKey(args[0] ?? ""));
+          if (!entry) throw makeError(lines, "Runtime", line, col, `Key "${formatValue(args[0] ?? "")}" not found in map.`, "Check m.contains(key) first.");
+          return entry.value;
+        }
+        case "clear":
+          target.entries.clear();
+          return 0;
+        case "keys":
+          return Array.from(target.entries.values(), (e) => e.key);
+        case "values":
+          return Array.from(target.entries.values(), (e) => e.value);
+      }
+    }
+    if (isNileSet(target)) {
+      switch (method) {
+        case "size":
+          return target.entries.size;
+        case "empty":
+          return target.entries.size === 0;
+        case "add":
+        case "insert":
+        case "emplace":
+          target.entries.set(makeKey(args[0] ?? 0), args[0] ?? 0);
+          return true;
+        case "erase":
+          return target.entries.delete(makeKey(args[0] ?? 0));
+        case "count":
+          return target.entries.has(makeKey(args[0] ?? 0)) ? 1 : 0;
+        case "contains":
+        case "find":
+          return target.entries.has(makeKey(args[0] ?? 0));
+        case "clear":
+          target.entries.clear();
+          return 0;
+        case "values":
+          return Array.from(target.entries.values());
+      }
+    }
+    if (isNileObject(target) && target.methods) {
+      const fn = resolveFn(method, args.length, target.methods);
+      if (!fn) {
+        const suggestion = findClosestName(method, target.methods.keys());
+        throw makeError(lines, "Runtime", line, col, `"${target.typeName}" has no method named "${method}()".`, suggestion ? `Did you mean "${suggestion}()"?` : `Add method ${method}() inside ${target.typeName}.`);
+      }
+      if (target.privateMethods?.has(method) && thisStack[thisStack.length - 1] !== target) {
+        throw makeError(lines, "Runtime", line, col, `Method "${target.typeName}::${method}()" is private.`, "Call it from inside the class or move it under public:.");
+      }
+      return invokeFunction(fn, args, line, col, target.isNamespace ? void 0 : target);
+    }
+    throw makeError(lines, "Runtime", line, col, `Cannot call method ".${method}()" on this value.`, "Check the type of the object before calling this method.");
+  };
   const evalExpr = (expr) => {
     switch (expr.kind) {
       case "NumberLiteral":
       case "StringLiteral":
       case "BoolLiteral":
         return expr.value;
+      case "NullLiteral":
+        return null;
       case "ArrayLiteral":
+      case "BraceList":
         return expr.elements.map((el) => evalExpr(el));
       case "This": {
         if (thisStack.length === 0) {
-          throw makeError(lines, "Runtime", expr.line, expr.column, '"this" can only be used inside a struct or class method.', "Define a method using fn inside a struct/class block.");
+          throw makeError(lines, "Runtime", expr.line, expr.column, '"this" can only be used inside a struct or class method.', "Define a method inside a struct/class block.");
         }
         return thisStack[thisStack.length - 1];
       }
+      case "Lambda": {
+        return {
+          __nileType: "function",
+          name: "<lambda>",
+          params: expr.params,
+          body: expr.body,
+          closureScopes: scopes.slice(),
+          line: expr.line,
+          column: expr.column
+        };
+      }
+      case "NewExpr":
+        return constructObject(expr.className, expr.args.map((a) => evalExpr(a)), expr.line, expr.column);
+      case "Cast":
+        return applyCast(expr.targetType, evalExpr(expr.operand), expr.line, expr.column);
+      case "Sizeof": {
+        if (expr.typeName) return cppTypeByteSize(expr.typeName);
+        if (expr.operand) {
+          const val = evalExpr(expr.operand);
+          if (typeof val === "boolean") return 1;
+          if (typeof val === "number") return Number.isInteger(val) ? 4 : 8;
+          if (typeof val === "string") return val.length;
+          if (Array.isArray(val)) return val.length * 8;
+          if (isNileObject(val)) return Math.max(8, val.fields.size * 8);
+          return 8;
+        }
+        return 8;
+      }
+      case "ScopedName": {
+        if (expr.namespace === "std" || expr.namespace === "string") {
+          if (expr.name in CPP_CONSTANTS) return CPP_CONSTANTS[expr.name];
+        }
+        const nsObj = namespaces.get(expr.namespace);
+        if (nsObj && nsObj.fields.has(expr.name)) return nsObj.fields.get(expr.name);
+        const slot = lookupSlot(expr.namespace);
+        if (slot && isNileObject(slot.value) && slot.value.fields.has(expr.name)) {
+          return slot.value.fields.get(expr.name);
+        }
+        throw makeError(lines, "Runtime", expr.line, expr.column, `Cannot resolve "${expr.namespace}::${expr.name}".`, `Make sure "${expr.namespace}" defines "${expr.name}".`);
+      }
       case "Variable": {
         const entry = lookupSlot(expr.name);
-        if (!entry) {
-          const suggestion = findClosestName(expr.name, allVisibleNames());
-          throw makeError(
-            lines,
-            "Runtime",
-            expr.line,
-            expr.column,
-            `The variable "${expr.name}" hasn't been created yet.`,
-            suggestion ? `Did you mean "${suggestion}"? Or create it first with: let ${expr.name} = 0` : `Create it above line ${expr.line} using: let ${expr.name} = 0`
-          );
+        if (entry) return entry.value;
+        const activeThis = thisStack[thisStack.length - 1];
+        if (activeThis && activeThis.fields.has(expr.name)) {
+          return activeThis.fields.get(expr.name);
         }
-        return entry.value;
+        for (const ns of usedNamespaces) {
+          const nsObj = namespaces.get(ns);
+          if (nsObj && nsObj.fields.has(expr.name)) return nsObj.fields.get(expr.name);
+        }
+        if (expr.name in CPP_CONSTANTS) return CPP_CONSTANTS[expr.name];
+        const suggestion = findClosestName(expr.name, allVisibleNames());
+        throw makeError(
+          lines,
+          "Runtime",
+          expr.line,
+          expr.column,
+          `The variable "${expr.name}" hasn't been created yet.`,
+          suggestion ? `Did you mean "${suggestion}"? Or create it first with: let ${expr.name} = 0` : `Create it above line ${expr.line} using: let ${expr.name} = 0`
+        );
       }
       case "Unary": {
         const val = evalExpr(expr.operand);
         if (expr.op === "!") return !isTruthy(val);
+        if (expr.op === "~") return ~Math.trunc(expectNumber(val, "~", expr.line, expr.column));
         const num = expectNumber(val, expr.op, expr.line, expr.column);
         return expr.op === "-" ? -num : num;
+      }
+      case "UpdateExpr": {
+        const delta = expr.op === "++" ? 1 : -1;
+        if (expr.target.kind === "Variable") {
+          const slot = lookupSlot(expr.target.name);
+          if (!slot) {
+            const activeThis = thisStack[thisStack.length - 1];
+            if (activeThis && activeThis.fields.has(expr.target.name)) {
+              const oldVal2 = expectNumber(activeThis.fields.get(expr.target.name), expr.op, expr.line, expr.column);
+              const newVal2 = oldVal2 + delta;
+              activeThis.fields.set(expr.target.name, newVal2);
+              return expr.prefix ? newVal2 : oldVal2;
+            }
+            throw makeError(lines, "Runtime", expr.line, expr.column, `Variable "${expr.target.name}" has not been declared yet.`, `Declare it with: let ${expr.target.name} = 0`);
+          }
+          if (slot.isConst) throw makeError(lines, "Runtime", expr.line, expr.column, `Cannot change "${expr.target.name}" because it was declared with "const".`, 'Use "let" or a mutable type.');
+          const oldVal = expectNumber(slot.value, expr.op, expr.line, expr.column);
+          const newVal = oldVal + delta;
+          slot.value = newVal;
+          slot.updatedAtLine = expr.line;
+          return expr.prefix ? newVal : oldVal;
+        }
+        if (expr.target.kind === "Member") {
+          const obj = evalExpr(expr.target.target);
+          if (!isNileObject(obj) || obj.isEnum) throw makeError(lines, "Runtime", expr.line, expr.column, "Can only update numeric fields on a struct or class object.", "Example: p.x++");
+          const oldVal = expectNumber(obj.fields.get(expr.target.property) ?? 0, expr.op, expr.line, expr.column);
+          const newVal = oldVal + delta;
+          obj.fields.set(expr.target.property, newVal);
+          return expr.prefix ? newVal : oldVal;
+        }
+        if (expr.target.kind === "Index") {
+          const container = evalExpr(expr.target.target);
+          const key = evalExpr(expr.target.index);
+          if (Array.isArray(container)) {
+            const idx = Math.trunc(expectNumber(key, "[]", expr.line, expr.column));
+            const oldVal = expectNumber(container[idx], expr.op, expr.line, expr.column);
+            const newVal = oldVal + delta;
+            container[idx] = newVal;
+            return expr.prefix ? newVal : oldVal;
+          }
+          if (isNileMap(container)) {
+            const k = makeKey(key);
+            const oldVal = expectNumber(container.entries.get(k)?.value ?? 0, expr.op, expr.line, expr.column);
+            const newVal = oldVal + delta;
+            container.entries.set(k, { key, value: newVal });
+            return expr.prefix ? newVal : oldVal;
+          }
+        }
+        throw makeError(lines, "Runtime", expr.line, expr.column, `Invalid target for "${expr.op}".`, "Use ++ or -- on a variable, field, or array/map element.");
       }
       case "Ternary":
         return isTruthy(evalExpr(expr.condition)) ? evalExpr(expr.consequent) : evalExpr(expr.alternate);
       case "Member": {
         const target = evalExpr(expr.target);
         if (!isNileObject(target)) {
-          throw makeError(lines, "Runtime", expr.line, expr.column, `Cannot read property ".${expr.property}" on a non-object value.`, "Dot access works on struct, class, and enum values.");
+          throw makeError(lines, "Runtime", expr.line, expr.column, `Cannot read property ".${expr.property}" on a non-object value.`, "Dot access works on struct, class, pair, and enum values.");
+        }
+        if (target.privateFields?.has(expr.property) && thisStack[thisStack.length - 1] !== target) {
+          throw makeError(lines, "Runtime", expr.line, expr.column, `Field "${target.typeName}.${expr.property}" is private.`, "Access it through a public method or move it under public:.");
         }
         if (!target.fields.has(expr.property)) {
           const suggestion = findClosestName(expr.property, target.fields.keys());
-          throw makeError(
-            lines,
-            "Runtime",
-            expr.line,
-            expr.column,
-            `"${target.typeName}" has no field named "${expr.property}".`,
-            suggestion ? `Did you mean "${suggestion}"?` : `Check the fields declared on ${target.typeName}.`
-          );
+          throw makeError(lines, "Runtime", expr.line, expr.column, `"${target.typeName}" has no field named "${expr.property}".`, suggestion ? `Did you mean "${suggestion}"?` : `Check the fields declared on ${target.typeName}.`);
         }
         return target.fields.get(expr.property);
       }
       case "MethodCall": {
         const target = evalExpr(expr.target);
         const args = expr.args.map((a) => evalExpr(a));
-        if (!isNileObject(target) || !target.methods) {
-          throw makeError(lines, "Runtime", expr.line, expr.column, `Cannot call method ".${expr.method}()" on this value.`, "Methods belong to struct or class instances.");
-        }
-        const method = target.methods.get(expr.method);
-        if (!method) {
-          const suggestion = findClosestName(expr.method, target.methods.keys());
-          throw makeError(
-            lines,
-            "Runtime",
-            expr.line,
-            expr.column,
-            `"${target.typeName}" has no method named "${expr.method}()".`,
-            suggestion ? `Did you mean "${suggestion}()"?` : `Add fn ${expr.method}() inside ${target.typeName}.`
-          );
-        }
-        return invokeFunction(method, args, expr.line, expr.column, target);
+        return evalMethodCall(target, expr.method, args, expr.line, expr.column);
       }
       case "Index": {
         const target = evalExpr(expr.target);
-        const idx = expectNumber(evalExpr(expr.index), "[]", expr.line, expr.column);
+        const rawKey = evalExpr(expr.index);
+        if (isNileMap(target)) {
+          const found = target.entries.get(makeKey(rawKey));
+          return found ? found.value : 0;
+        }
+        const idx = expectNumber(rawKey, "[]", expr.line, expr.column);
         if (!Number.isInteger(idx)) {
           throw makeError(lines, "Runtime", expr.line, expr.column, `Array index must be a whole number (got ${idx}).`, "Use 0, 1, 2, etc.");
         }
@@ -2189,64 +4429,71 @@ function runMyLang(source) {
           }
           return target[idx];
         }
-        throw makeError(lines, "Runtime", expr.line, expr.column, 'Indexing "[ ]" only works on arrays or text strings.', "Example: let items = [10, 20]; say items[0]");
+        throw makeError(lines, "Runtime", expr.line, expr.column, 'Indexing "[ ]" only works on arrays, maps, or text strings.', "Example: let items = [10, 20]; say items[0]");
       }
       case "Call": {
+        if (expr.callee === "getline" && expr.args.length === 2 && expr.args[1].kind === "Variable") {
+          const targetVar = expr.args[1].name;
+          const slot = lookupSlot(targetVar);
+          const lineText = readCinToken();
+          if (slot && !slot.isConst) {
+            slot.value = lineText;
+            slot.updatedAtLine = expr.line;
+          }
+          return lineText;
+        }
         const argValues = expr.args.map((a) => evalExpr(a));
+        if (expr.namespace) {
+          if (expr.namespace === "std") {
+            const b = callBuiltin(expr.callee, argValues, expr.line, expr.column);
+            if (b.handled) return b.result;
+          }
+          const nsObj = namespaces.get(expr.namespace);
+          if (nsObj && nsObj.methods) {
+            const nsFn = resolveFn(expr.callee, argValues.length, nsObj.methods);
+            if (nsFn) return invokeFunction(nsFn, argValues, expr.line, expr.column);
+          }
+          const baseStruct = structs.get(expr.namespace);
+          const activeThis2 = thisStack[thisStack.length - 1];
+          if (baseStruct && activeThis2) {
+            const baseMethod = baseStruct.methods.find((m) => m.name === expr.callee && m.params.length === argValues.length) ?? baseStruct.methods.find((m) => m.name === expr.callee);
+            if (baseMethod) return invokeFunction(baseMethod, argValues, expr.line, expr.column, activeThis2);
+          }
+          throw makeError(lines, "Runtime", expr.line, expr.column, `Function "${expr.namespace}::${expr.callee}()" is not defined.`, `Check the namespace or class "${expr.namespace}".`);
+        }
+        const fnSlot = lookupSlot(expr.callee);
+        if (fnSlot && isNileFunction(fnSlot.value)) {
+          return invokeCallable(fnSlot.value, argValues, expr.line, expr.column);
+        }
+        const activeThis = thisStack[thisStack.length - 1];
+        if (activeThis && activeThis.methods && activeThis.methods.has(expr.callee)) {
+          const m = resolveFn(expr.callee, argValues.length, activeThis.methods);
+          if (m) return invokeFunction(m, argValues, expr.line, expr.column, activeThis);
+        }
         const builtin = callBuiltin(expr.callee, argValues, expr.line, expr.column);
         if (builtin.handled) return builtin.result;
-        const structDef = structs.get(expr.callee);
-        if (structDef) {
-          const fields = /* @__PURE__ */ new Map();
-          structDef.fields.forEach((field, idx) => {
-            if (idx < argValues.length) {
-              fields.set(field.name, argValues[idx]);
-            } else if (field.defaultValue) {
-              fields.set(field.name, evalExpr(field.defaultValue));
-            } else {
-              fields.set(field.name, 0);
-            }
-          });
-          const methods = /* @__PURE__ */ new Map();
-          for (const m of structDef.methods) methods.set(m.name, m);
-          return { __nileType: "object", typeName: structDef.name, fields, methods };
+        if (structs.has(expr.callee)) {
+          return constructObject(expr.callee, argValues, expr.line, expr.column);
         }
-        const fn = functions.get(expr.callee);
-        if (!fn) {
-          const allFns = [
-            ...functions.keys(),
-            ...structs.keys(),
-            "len",
-            "push",
-            "pop",
-            "sort",
-            "reverse",
-            "contains",
-            "toUpper",
-            "toLower",
-            "substr",
-            "sqrt",
-            "abs",
-            "floor",
-            "ceil",
-            "round",
-            "min",
-            "max",
-            "pow",
-            "toNumber",
-            "toText"
-          ];
-          const suggestion = findClosestName(expr.callee, allFns);
-          throw makeError(
-            lines,
-            "Runtime",
-            expr.line,
-            expr.column,
-            `Function or struct "${expr.callee}" is not defined.`,
-            suggestion ? `Did you mean "${suggestion}"?` : `Define it with: fn ${expr.callee}() { ... }`
-          );
+        const fn = resolveFn(expr.callee, argValues.length);
+        if (fn) return invokeFunction(fn, argValues, expr.line, expr.column);
+        for (const ns of usedNamespaces) {
+          const nsObj = namespaces.get(ns);
+          if (nsObj?.methods) {
+            const nsFn = resolveFn(expr.callee, argValues.length, nsObj.methods);
+            if (nsFn) return invokeFunction(nsFn, argValues, expr.line, expr.column);
+          }
         }
-        return invokeFunction(fn, argValues, expr.line, expr.column);
+        const allFns = [...functions.keys(), ...structs.keys(), ...BUILTIN_CALL_NAMES];
+        const suggestion = findClosestName(expr.callee, allFns);
+        throw makeError(
+          lines,
+          "Runtime",
+          expr.line,
+          expr.column,
+          `Function or struct "${expr.callee}" is not defined.`,
+          suggestion ? `Did you mean "${suggestion}"?` : `Define it with: fn ${expr.callee}() { ... }`
+        );
       }
       case "Binary": {
         if (expr.op === "&&") {
@@ -2265,6 +4512,11 @@ function runMyLang(source) {
           case "*":
           case "/":
           case "%":
+          case "&":
+          case "|":
+          case "^":
+          case "<<":
+          case ">>":
             return applyBinaryMath(expr.op, left, right, expr.line, expr.column);
           case "==":
             return left === right;
@@ -2282,6 +4534,11 @@ function runMyLang(source) {
           case "<=":
             if (typeof left === "string" && typeof right === "string") return left <= right;
             return expectNumber(left, "<=", expr.line, expr.column) <= expectNumber(right, "<=", expr.line, expr.column);
+          case "in":
+            if (Array.isArray(right)) return right.includes(left);
+            if (typeof right === "string") return right.includes(formatValue(left));
+            if (isNileMap(right) || isNileSet(right)) return right.entries.has(makeKey(left));
+            throw makeError(lines, "Runtime", expr.line, expr.column, 'The "in" operator requires a list, vector, string, map, or set on the right.', 'Example: if ("Scorer" in badges) { print("Found!"); }');
         }
       }
     }
@@ -2289,39 +4546,79 @@ function runMyLang(source) {
   const assignVariable = (name, op, valueExpr, line, col) => {
     const slot = lookupSlot(name);
     if (!slot) {
+      const activeThis = thisStack[thisStack.length - 1];
+      if (activeThis && activeThis.fields.has(name)) {
+        const rhs2 = evalExpr(valueExpr);
+        const nextVal2 = applyCompoundOp(op, activeThis.fields.get(name), rhs2, line, col);
+        activeThis.fields.set(name, nextVal2);
+        return;
+      }
       const suggestion = findClosestName(name, allVisibleNames());
-      throw makeError(
-        lines,
-        "Runtime",
-        line,
-        col,
-        `Variable "${name}" has not been declared yet.`,
-        suggestion ? `Did you mean "${suggestion}"? Or declare it first with: let ${name} = 0` : `Declare it first with: let ${name} = 0`
-      );
+      throw makeError(lines, "Runtime", line, col, `Variable "${name}" has not been declared yet.`, suggestion ? `Did you mean "${suggestion}"? Or declare it first with: let ${name} = 0` : `Declare it first with: let ${name} = 0`);
     }
     if (slot.isConst) {
       throw makeError(lines, "Runtime", line, col, `Cannot change "${name}" because it was declared with "const".`, 'Use "let" instead of "const" if this variable needs to change.');
     }
     const rhs = evalExpr(valueExpr);
-    const nextVal = op === "=" ? rhs : applyBinaryMath(op[0], slot.value, rhs, line, col);
+    const nextVal = applyCompoundOp(op, slot.value, rhs, line, col);
     slot.value = enforceType(name, nextVal, slot.typeAnnotation, line, col);
     slot.updatedAtLine = line;
   };
   const execStmt = (stmt) => {
     statementsExecuted += 1;
     if (statementsExecuted > MAX_STATEMENTS) {
-      throw makeError(
-        lines,
-        "Runtime",
-        stmt.line,
-        stmt.column,
-        "Program stopped because it ran too many steps.",
-        `NileML caps total execution at ${MAX_STATEMENTS.toLocaleString()} steps to prevent browser freezes.`
-      );
+      throw makeError(lines, "Runtime", stmt.line, stmt.column, "Program stopped because it ran too many steps.", `NileML caps total execution at ${MAX_STATEMENTS.toLocaleString()} steps to prevent browser freezes.`);
     }
     switch (stmt.kind) {
+      case "Block":
+        execBlock(stmt.body);
+        break;
+      case "UsingNamespace":
+        if (stmt.name !== "std" && !usedNamespaces.includes(stmt.name)) {
+          usedNamespaces.push(stmt.name);
+        }
+        break;
+      case "TypeAlias":
+        break;
+      case "Namespace": {
+        const nsFields = /* @__PURE__ */ new Map();
+        const nsMethods = /* @__PURE__ */ new Map();
+        const nsScope = /* @__PURE__ */ new Map();
+        const savedFns = new Map(functions);
+        scopes.push(nsScope);
+        functions.clear();
+        try {
+          execBlock(stmt.body);
+          for (const [k, s] of nsScope.entries()) nsFields.set(k, s.value);
+          for (const [k, list] of functions.entries()) nsMethods.set(k, list);
+        } finally {
+          scopes.pop();
+          functions.clear();
+          for (const [k, list] of savedFns.entries()) functions.set(k, list);
+        }
+        const existing = namespaces.get(stmt.name);
+        if (existing) {
+          for (const [k, v] of nsFields.entries()) existing.fields.set(k, v);
+          for (const [k, v] of nsMethods.entries()) existing.methods?.set(k, v);
+        } else {
+          namespaces.set(stmt.name, {
+            __nileType: "object",
+            typeName: stmt.name,
+            fields: nsFields,
+            methods: nsMethods,
+            isNamespace: true
+          });
+        }
+        break;
+      }
       case "Function":
-        functions.set(stmt.name, stmt);
+        registerFn({
+          name: stmt.name,
+          params: stmt.params,
+          body: stmt.body,
+          line: stmt.line,
+          column: stmt.column
+        });
         break;
       case "Struct":
         structs.set(stmt.name, stmt);
@@ -2330,10 +4627,7 @@ function runMyLang(source) {
         const fields = /* @__PURE__ */ new Map();
         let nextVal = 0;
         for (const m of stmt.members) {
-          if (m.value) {
-            const evaluated = expectNumber(evalExpr(m.value), "enum", stmt.line, stmt.column);
-            nextVal = evaluated;
-          }
+          if (m.value) nextVal = expectNumber(evalExpr(m.value), "enum", stmt.line, stmt.column);
           fields.set(m.name, nextVal);
           nextVal += 1;
         }
@@ -2345,14 +4639,38 @@ function runMyLang(source) {
         break;
       }
       case "Let": {
-        const rawVal = evalExpr(stmt.value);
+        let finalVal;
+        if (stmt.ctorArgs !== void 0 && stmt.ctorArgs !== null) {
+          const argVals = stmt.ctorArgs.map((a) => evalExpr(a));
+          const base = (stmt.typeAnnotation ?? "").split("<")[0];
+          if (structs.has(base)) {
+            finalVal = constructObject(base, argVals, stmt.line, stmt.column);
+          } else if (base === "vector" || base === "deque" || base === "list" || base === "array") {
+            const count = Math.max(0, Math.trunc(expectNumber(argVals[0] ?? 0, base, stmt.line, stmt.column)));
+            const fillVal = argVals.length >= 2 ? argVals[1] : 0;
+            finalVal = Array.from({ length: Math.min(count, MAX_LOOP_ITERATIONS) }, () => fillVal);
+          } else if (base === "pair") {
+            const fields = /* @__PURE__ */ new Map([["first", argVals[0] ?? 0], ["second", argVals[1] ?? 0]]);
+            finalVal = { __nileType: "object", typeName: "pair", fields, isPair: true };
+          } else if (base === "string") {
+            finalVal = argVals.length >= 2 && typeof argVals[0] === "number" ? formatValue(argVals[1]).repeat(Math.max(0, Math.trunc(argVals[0]))) : formatValue(argVals[0] ?? "");
+          } else {
+            finalVal = argVals[0] ?? defaultValueForType(stmt.typeAnnotation);
+          }
+        } else if (stmt.value !== null) {
+          const rawVal = evalExpr(stmt.value);
+          finalVal = coerceInitValue(rawVal, stmt.typeAnnotation, stmt.line, stmt.column, stmt.name);
+        } else if (stmt.typeAnnotation && structs.has(stmt.typeAnnotation)) {
+          finalVal = constructObject(stmt.typeAnnotation, [], stmt.line, stmt.column);
+        } else {
+          finalVal = defaultValueForType(stmt.typeAnnotation);
+        }
         const existing = currentScope().get(stmt.name);
         if (existing && existing.isConst && stmt.isConst) {
           throw makeError(lines, "Runtime", stmt.line, stmt.column, `Constant "${stmt.name}" is already defined.`, 'Choose a different name or use "let".');
         }
-        const checkedVal = enforceType(stmt.name, rawVal, stmt.typeAnnotation, stmt.line, stmt.column);
         currentScope().set(stmt.name, {
-          value: checkedVal,
+          value: finalVal,
           isConst: stmt.isConst,
           typeAnnotation: stmt.typeAnnotation,
           updatedAtLine: stmt.line
@@ -2362,44 +4680,74 @@ function runMyLang(source) {
       case "Assign":
         assignVariable(stmt.name, stmt.op, stmt.value, stmt.line, stmt.column);
         break;
+      case "Delete": {
+        if (stmt.target) {
+          const slot = lookupSlot(stmt.target);
+          if (slot && !slot.isConst) {
+            slot.value = null;
+            slot.updatedAtLine = stmt.line;
+          }
+        }
+        break;
+      }
       case "MemberAssign": {
         const target = evalExpr(stmt.target);
-        if (!isNileObject(target)) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, "Can only assign fields on a struct or class object.", "Example: let p = Point(1, 2); p.x = 5");
-        }
-        if (target.isEnum) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, `Cannot modify enum "${target.typeName}".`, "Enum values are constants.");
-        }
+        if (!isNileObject(target)) throw makeError(lines, "Runtime", stmt.line, stmt.column, "Can only assign fields on a struct or class object.", "Example: let p = Point(1, 2); p.x = 5");
+        if (target.isEnum) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Cannot modify enum "${target.typeName}".`, "Enum values are constants.");
         const rhs = evalExpr(stmt.value);
         const cur = target.fields.get(stmt.property) ?? 0;
-        const nextVal = stmt.op === "=" ? rhs : applyBinaryMath(stmt.op[0], cur, rhs, stmt.line, stmt.column);
-        target.fields.set(stmt.property, nextVal);
+        target.fields.set(stmt.property, applyCompoundOp(stmt.op, cur, rhs, stmt.line, stmt.column));
         break;
       }
       case "MemberUpdate": {
         const target = evalExpr(stmt.target);
-        if (!isNileObject(target) || target.isEnum) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, "Can only increment/decrement numeric fields on a struct or class object.", "Example: p.x++");
-        }
+        if (!isNileObject(target) || target.isEnum) throw makeError(lines, "Runtime", stmt.line, stmt.column, "Can only increment/decrement numeric fields on a struct or class object.", "Example: p.x++");
         const cur = expectNumber(target.fields.get(stmt.property) ?? 0, stmt.op, stmt.line, stmt.column);
         target.fields.set(stmt.property, stmt.op === "++" ? cur + 1 : cur - 1);
         break;
       }
       case "IndexAssign": {
         const target = evalExpr(stmt.target);
-        const idx = expectNumber(evalExpr(stmt.index), "[]=", stmt.line, stmt.column);
-        if (!Array.isArray(target)) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, "Can only assign elements inside an array.", "Example: let nums = [1, 2]; nums[0] = 9");
+        const rawKey = evalExpr(stmt.index);
+        const rhs = evalExpr(stmt.value);
+        if (isNileMap(target)) {
+          const k = makeKey(rawKey);
+          const cur = target.entries.get(k)?.value ?? 0;
+          target.entries.set(k, { key: rawKey, value: applyCompoundOp(stmt.op, cur, rhs, stmt.line, stmt.column) });
+          break;
         }
-        if (!Number.isInteger(idx) || idx < 0 || idx >= target.length) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, `Index ${idx} is out of bounds for array of length ${target.length}.`, `Use an index between 0 and ${Math.max(0, target.length - 1)}, or push() to add items.`);
+        const idx = expectNumber(rawKey, "[]=", stmt.line, stmt.column);
+        if (!Array.isArray(target)) throw makeError(lines, "Runtime", stmt.line, stmt.column, "Can only assign elements inside an array or map.", "Example: let nums = [1, 2]; nums[0] = 9");
+        if (!Number.isInteger(idx) || idx < 0 || idx >= target.length) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Index ${idx} is out of bounds for array of length ${target.length}.`, `Use an index between 0 and ${Math.max(0, target.length - 1)}, or push_back() to add items.`);
+        target[idx] = applyCompoundOp(stmt.op, target[idx], rhs, stmt.line, stmt.column);
+        break;
+      }
+      case "IndexUpdate": {
+        const target = evalExpr(stmt.target);
+        const rawKey = evalExpr(stmt.index);
+        const delta = stmt.op === "++" ? 1 : -1;
+        if (isNileMap(target)) {
+          const k = makeKey(rawKey);
+          const cur = expectNumber(target.entries.get(k)?.value ?? 0, stmt.op, stmt.line, stmt.column);
+          target.entries.set(k, { key: rawKey, value: cur + delta });
+          break;
         }
-        target[idx] = evalExpr(stmt.value);
+        const idx = expectNumber(rawKey, stmt.op, stmt.line, stmt.column);
+        if (!Array.isArray(target) || idx < 0 || idx >= target.length) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Index ${idx} is out of bounds.`, "Use a valid index.");
+        target[idx] = expectNumber(target[idx], stmt.op, stmt.line, stmt.column) + delta;
         break;
       }
       case "Update": {
         const slot = lookupSlot(stmt.name);
-        if (!slot) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Variable "${stmt.name}" has not been declared yet.`, `Declare it first with: let ${stmt.name} = 0`);
+        if (!slot) {
+          const activeThis = thisStack[thisStack.length - 1];
+          if (activeThis && activeThis.fields.has(stmt.name)) {
+            const num2 = expectNumber(activeThis.fields.get(stmt.name), stmt.op, stmt.line, stmt.column);
+            activeThis.fields.set(stmt.name, stmt.op === "++" ? num2 + 1 : num2 - 1);
+            break;
+          }
+          throw makeError(lines, "Runtime", stmt.line, stmt.column, `Variable "${stmt.name}" has not been declared yet.`, `Declare it first with: let ${stmt.name} = 0`);
+        }
         if (slot.isConst) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Cannot change "${stmt.name}" because it was declared with "const".`, 'Use "let" instead of "const" for counters.');
         const num = expectNumber(slot.value, stmt.op, stmt.line, stmt.column);
         slot.value = stmt.op === "++" ? num + 1 : num - 1;
@@ -2411,7 +4759,7 @@ function runMyLang(source) {
         break;
       case "Say":
         flushCout();
-        printLine(formatValue(evalExpr(stmt.expression)));
+        printLine(stmt.expressions.map((e) => formatValue(evalExpr(e))).join(" "));
         break;
       case "Cout": {
         for (const part of stmt.parts) {
@@ -2419,40 +4767,119 @@ function runMyLang(source) {
             printLine(coutBuffer);
             coutBuffer = "";
           } else {
-            coutBuffer += formatValue(evalExpr(part));
+            const text = formatValue(evalExpr(part));
+            const segments = text.split("\n");
+            coutBuffer += segments[0];
+            for (let idx = 1; idx < segments.length; idx++) {
+              printLine(coutBuffer);
+              coutBuffer = segments[idx];
+            }
+          }
+        }
+        break;
+      }
+      case "Cin": {
+        for (const target of stmt.targets) {
+          const raw = readCinToken();
+          if (target.kind === "Variable") {
+            const slot = lookupSlot(target.name);
+            if (!slot) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Variable "${target.name}" has not been declared yet.`, `Declare it before cin >> ${target.name}.`);
+            if (slot.isConst) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Cannot read into constant "${target.name}".`, "Use a mutable variable.");
+            if (slot.typeAnnotation === "int" || slot.typeAnnotation === "double" || slot.typeAnnotation === "float" || slot.typeAnnotation === "long") {
+              slot.value = raw === "" ? 0 : Number(raw);
+            } else if (slot.typeAnnotation === "bool") {
+              slot.value = raw === "true" || raw === "1";
+            } else {
+              slot.value = raw;
+            }
+            slot.updatedAtLine = stmt.line;
+          }
+        }
+        break;
+      }
+      case "Clear":
+        coutBuffer = "";
+        output.length = 0;
+        outputTruncated = false;
+        break;
+      case "Assert": {
+        const passed = isTruthy(evalExpr(stmt.condition));
+        if (!passed) {
+          const customMsg = stmt.message ? formatValue(evalExpr(stmt.message)) : "Assertion failed.";
+          throw makeError(lines, "Runtime", stmt.line, stmt.column, customMsg, "Check your logic or update the assert condition so it evaluates to true.");
+        }
+        break;
+      }
+      case "Swap": {
+        const leftSlot = lookupSlot(stmt.left);
+        if (!leftSlot) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Variable "${stmt.left}" is not declared yet.`, `Declare it with: let ${stmt.left} = ...`);
+        const rightSlot = lookupSlot(stmt.right);
+        if (!rightSlot) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Variable "${stmt.right}" is not declared yet.`, `Declare it with: let ${stmt.right} = ...`);
+        if (leftSlot.isConst || rightSlot.isConst) {
+          const constName = leftSlot.isConst ? stmt.left : stmt.right;
+          throw makeError(lines, "Runtime", stmt.line, stmt.column, `Cannot swap constant "${constName}".`, "Declare both variables with let (or a type like int) so they can change.");
+        }
+        const nextLeft = enforceType(stmt.left, rightSlot.value, leftSlot.typeAnnotation, stmt.line, stmt.column);
+        const nextRight = enforceType(stmt.right, leftSlot.value, rightSlot.typeAnnotation, stmt.line, stmt.column);
+        leftSlot.value = nextLeft;
+        rightSlot.value = nextRight;
+        leftSlot.updatedAtLine = stmt.line;
+        rightSlot.updatedAtLine = stmt.line;
+        break;
+      }
+      case "Stop":
+        flushCout();
+        if (stmt.message) printLine(formatValue(evalExpr(stmt.message)));
+        throw new ExitSignal();
+      case "Throw": {
+        const val = stmt.value ? evalExpr(stmt.value) : lastThrownValue;
+        lastThrownValue = val;
+        throw new ThrowSignal(val);
+      }
+      case "TryCatch": {
+        try {
+          execBlock(stmt.tryBody);
+        } catch (err) {
+          if (err instanceof ThrowSignal || err instanceof MyLangError) {
+            const errVal = err instanceof ThrowSignal ? err.value : err.message;
+            lastThrownValue = errVal;
+            const catchScope = /* @__PURE__ */ new Map();
+            if (stmt.catchVar) {
+              catchScope.set(stmt.catchVar, { value: errVal, isConst: false, updatedAtLine: stmt.line });
+            }
+            scopes.push(catchScope);
+            try {
+              execBlock(stmt.catchBody);
+            } finally {
+              scopes.pop();
+            }
+          } else {
+            throw err;
           }
         }
         break;
       }
       case "Return": {
-        if (callDepth === 0) throw makeError(lines, "Runtime", stmt.line, stmt.column, '"return" can only be used inside a function (fn).', "Wrap your code inside fn myFunc() { ... }.");
+        if (callDepth === 0) throw makeError(lines, "Runtime", stmt.line, stmt.column, '"return" can only be used inside a function (fn).', "Wrap your code inside fn myFunc() { ... } or int main() { ... }.");
         throw new ReturnSignal(stmt.value ? evalExpr(stmt.value) : 0);
       }
       case "Break":
-        if (loopDepth === 0 && switchDepth === 0) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, '"break" can only be used inside a loop or switch.', 'Place "break" inside a repeat, while, do, for, or switch block.');
-        }
+        if (loopDepth === 0 && switchDepth === 0) throw makeError(lines, "Runtime", stmt.line, stmt.column, '"break" can only be used inside a loop or switch.', 'Place "break" inside a repeat, while, do, for, or switch block.');
         throw new BreakSignal();
       case "Continue":
         if (loopDepth === 0) throw makeError(lines, "Runtime", stmt.line, stmt.column, '"continue" can only be used inside a loop.', 'Place "continue" inside a repeat, while, do, or for loop.');
         throw new ContinueSignal();
       case "Repeat": {
         const rawCount = evalExpr(stmt.count);
-        if (typeof rawCount !== "number" || Number.isNaN(rawCount) || !Number.isFinite(rawCount)) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop count must be a number, but got "${formatValue(rawCount)}".`, "Example: repeat 5 times");
-        }
+        if (typeof rawCount !== "number" || Number.isNaN(rawCount) || !Number.isFinite(rawCount)) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop count must be a number, but got "${formatValue(rawCount)}".`, "Example: repeat 5 times");
         if (rawCount < 0) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop count cannot be negative (${rawCount}).`, "Use 0 or a positive whole number.");
         if (!Number.isInteger(rawCount)) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop count must be a whole number, but got ${rawCount}.`, `Try ${Math.floor(rawCount)} instead.`);
-        if (rawCount > MAX_LOOP_ITERATIONS) {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop count ${rawCount.toLocaleString()} exceeds the safety limit of ${MAX_LOOP_ITERATIONS.toLocaleString()}.`, `Lower the repeat count to ${MAX_LOOP_ITERATIONS.toLocaleString()} or less.`);
-        }
+        if (rawCount > MAX_LOOP_ITERATIONS) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop count ${rawCount.toLocaleString()} exceeds the safety limit of ${MAX_LOOP_ITERATIONS.toLocaleString()}.`, `Lower the repeat count to ${MAX_LOOP_ITERATIONS.toLocaleString()} or less.`);
         loopDepth += 1;
         try {
           for (let i = 0; i < rawCount; i++) {
             totalIterations += 1;
-            if (totalIterations > MAX_TOTAL_ITERATIONS) {
-              throw makeError(lines, "Runtime", stmt.line, stmt.column, `Total loop iterations exceeded the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()}.`, "Reduce loop counts so the program finishes quickly.");
-            }
+            if (totalIterations > MAX_TOTAL_ITERATIONS) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Total loop iterations exceeded the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()}.`, "Reduce loop counts so the program finishes quickly.");
             try {
               execBlock(stmt.body);
             } catch (sig) {
@@ -2471,9 +4898,7 @@ function runMyLang(source) {
         try {
           while (isTruthy(evalExpr(stmt.condition))) {
             totalIterations += 1;
-            if (totalIterations > MAX_TOTAL_ITERATIONS) {
-              throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, 'Check that your "while" condition eventually becomes false.');
-            }
+            if (totalIterations > MAX_TOTAL_ITERATIONS) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, 'Check that your "while" condition eventually becomes false.');
             try {
               execBlock(stmt.body);
             } catch (sig) {
@@ -2492,9 +4917,7 @@ function runMyLang(source) {
         try {
           do {
             totalIterations += 1;
-            if (totalIterations > MAX_TOTAL_ITERATIONS) {
-              throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, 'Check that your "do ... while" condition eventually becomes false.');
-            }
+            if (totalIterations > MAX_TOTAL_ITERATIONS) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, 'Check that your "do ... while" condition eventually becomes false.');
             try {
               execBlock(stmt.body);
             } catch (sig) {
@@ -2514,9 +4937,7 @@ function runMyLang(source) {
         try {
           while (stmt.condition === null || isTruthy(evalExpr(stmt.condition))) {
             totalIterations += 1;
-            if (totalIterations > MAX_TOTAL_ITERATIONS) {
-              throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, 'Make sure your "for" loop condition eventually becomes false.');
-            }
+            if (totalIterations > MAX_TOTAL_ITERATIONS) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, 'Make sure your "for" loop condition eventually becomes false.');
             try {
               execBlock(stmt.body);
             } catch (sig) {
@@ -2536,17 +4957,29 @@ function runMyLang(source) {
       }
       case "ForRange": {
         const iterable = evalExpr(stmt.iterable);
-        const items = Array.isArray(iterable) ? iterable : typeof iterable === "string" ? Array.from(iterable) : (() => {
-          throw makeError(lines, "Runtime", stmt.line, stmt.column, 'Range-based "for (let x : target)" requires an array or string.', "Example: for (let n : [1, 2, 3]) { say n }");
+        const items = Array.isArray(iterable) ? iterable : typeof iterable === "string" ? Array.from(iterable) : isNileSet(iterable) ? Array.from(iterable.entries.values()) : isNileMap(iterable) ? Array.from(iterable.entries.values(), (e) => {
+          const fields = /* @__PURE__ */ new Map([["first", e.key], ["second", e.value]]);
+          return { __nileType: "object", typeName: "pair", fields, isPair: true };
+        }) : (() => {
+          throw makeError(lines, "Runtime", stmt.line, stmt.column, 'Range-based "for (auto x : target)" requires an array, vector, map, set, or string.', "Example: for (auto n : {1, 2, 3}) { cout << n << endl; }");
         })();
         loopDepth += 1;
         try {
           for (const item of items) {
             totalIterations += 1;
-            if (totalIterations > MAX_TOTAL_ITERATIONS) {
-              throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, "Reduce the size of your loop.");
+            if (totalIterations > MAX_TOTAL_ITERATIONS) throw makeError(lines, "Runtime", stmt.line, stmt.column, `Loop stopped after reaching the safety limit of ${MAX_TOTAL_ITERATIONS.toLocaleString()} iterations.`, "Reduce the size of your loop.");
+            if (stmt.destructured && stmt.destructured.length >= 2) {
+              if (isNileObject(item) && item.isPair) {
+                currentScope().set(stmt.destructured[0], { value: item.fields.get("first") ?? 0, isConst: false, updatedAtLine: stmt.line });
+                currentScope().set(stmt.destructured[1], { value: item.fields.get("second") ?? 0, isConst: false, updatedAtLine: stmt.line });
+              } else if (Array.isArray(item)) {
+                stmt.destructured.forEach((n, idx) => {
+                  currentScope().set(n, { value: item[idx] ?? 0, isConst: false, updatedAtLine: stmt.line });
+                });
+              }
+            } else {
+              currentScope().set(stmt.itemName, { value: item, isConst: false, updatedAtLine: stmt.line });
             }
-            currentScope().set(stmt.itemName, { value: item, isConst: false, updatedAtLine: stmt.line });
             try {
               execBlock(stmt.body);
             } catch (sig) {
@@ -2589,11 +5022,8 @@ function runMyLang(source) {
         break;
       }
       case "If": {
-        if (isTruthy(evalExpr(stmt.condition))) {
-          execBlock(stmt.consequent);
-        } else if (stmt.alternate) {
-          execBlock(stmt.alternate);
-        }
+        if (isTruthy(evalExpr(stmt.condition))) execBlock(stmt.consequent);
+        else if (stmt.alternate) execBlock(stmt.alternate);
         break;
       }
     }
@@ -2605,8 +5035,28 @@ function runMyLang(source) {
     const tokens = tokenize(source);
     const ast = parse(tokens, source);
     execBlock(ast);
+    const mainFn = functions.get("main")?.[0];
+    const hasExplicitMainCall = ast.some(
+      (s) => s.kind === "ExprStmt" && s.expression.kind === "Call" && s.expression.callee === "main"
+    );
+    if (mainFn && !hasExplicitMainCall) {
+      invokeFunction(mainFn, mainFn.params.length === 0 ? [] : mainFn.params.map(() => 0), mainFn.line, mainFn.column);
+    }
     return finish(true, null);
   } catch (err) {
+    if (err instanceof ExitSignal) {
+      return finish(true, null);
+    }
+    if (err instanceof ThrowSignal) {
+      return finish(false, {
+        phase: "Runtime",
+        message: `Uncaught exception: ${formatValue(err.value)}`,
+        hint: "Wrap code that throws in a try { ... } catch (e) { ... } block.",
+        line: 1,
+        column: 1,
+        sourceLine: getSourceLine(lines, 1)
+      });
+    }
     if (err instanceof MyLangError) {
       return finish(false, err.toInfo());
     }
@@ -2629,7 +5079,10 @@ function runMyLang(source) {
   MAX_TOTAL_ITERATIONS,
   MyLangError,
   formatValue,
+  isNileFunction,
+  isNileMap,
   isNileObject,
+  isNileSet,
   parse,
   runMyLang,
   tokenize

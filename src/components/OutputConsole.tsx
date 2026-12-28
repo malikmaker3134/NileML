@@ -214,8 +214,10 @@ export function OutputConsole({
                   Program finished with no output
                 </p>
                 <p className="text-xs text-[#7d8b9d] mt-1">
-                  Add a <code className="font-mono text-[#7dd3fc]">say</code> statement to print
-                  text or numbers here.
+                  Add a <code className="font-mono text-[#7dd3fc]">say(...)</code>,{' '}
+                  <code className="font-mono text-[#7dd3fc]">print(...)</code>, or{' '}
+                  <code className="font-mono text-[#7dd3fc]">cout &lt;&lt; ... &lt;&lt; endl</code>{' '}
+                  statement to print output here.
                 </p>
               </div>
             )}
@@ -227,8 +229,8 @@ export function OutputConsole({
               <div className="py-12 text-center">
                 <p className="text-sm font-medium text-[#cbd5e1]">No variables stored yet</p>
                 <p className="text-xs text-[#7d8b9d] mt-1">
-                  Use <code className="font-mono text-[#7dd3fc]">let name = value</code> in your
-                  program to inspect variables here.
+                  Declare variables like <code className="font-mono text-[#7dd3fc]">int score = 10</code>{' '}
+                  or <code className="font-mono text-[#7dd3fc]">let score = 10</code> to inspect them here.
                 </p>
               </div>
             ) : (

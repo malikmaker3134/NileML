@@ -5,6 +5,7 @@ import type { MyLangExample } from '../mylang/examples';
 interface TopBarProps {
   activeExampleId: string | null;
   onSelectExample: (example: MyLangExample) => void;
+  onOpenTutorials: () => void;
   onOpenReference: () => void;
   onOpenNml: () => void;
   onSaveNml: () => void;
@@ -16,6 +17,7 @@ interface TopBarProps {
 export function TopBar({
   activeExampleId,
   onSelectExample,
+  onOpenTutorials,
   onOpenReference,
   onOpenNml,
   onSaveNml,
@@ -43,6 +45,13 @@ export function TopBar({
         className="hidden md:flex items-center gap-6 text-sm font-medium text-[#9aa7b8]"
       >
         <ExamplesMenu activeExampleId={activeExampleId} onSelectExample={onSelectExample} />
+        <button
+          type="button"
+          onClick={onOpenTutorials}
+          className="hover:text-[#e6edf3] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-sm px-1 py-0.5"
+        >
+          Tutorials
+        </button>
         <button
           type="button"
           onClick={onOpenReference}
